@@ -429,45 +429,56 @@ async function gradeSampleSheet(sampleId, title) {
   }
 }
 
-let pendingUploadFile = null;
+let activePageIndex = 0;
+let chatHistory = [];
 
-// Grade Uploaded Custom File
-async function gradeUploadedFile(file, addToList = true) {
+function escapeHtml(str) {
+  if (!str) return "";
+  return String(str)
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#039;");
+}
+
+// Grade Uploaded Custom Exam File(s) - Supports Single or Multi-Page Exams
+async function gradeUploadedFiles(fileList, addToList = true) {
+  if (!fileList || !fileList.length) return;
+  const files = Array.from(fileList);
+  const isMulti = files.length > 1;
+
   if (addToList) {
     const uploadId = "upload_" + Date.now();
     currentSampleId = uploadId;
+    const title = isMulti ? `📄 Exam (${files.length} Pages)` : `📄 ${files[0].name}`;
     const newAssignment = {
       id: uploadId,
-      title: `📄 ${file.name}`,
-      subject: "Custom Upload",
-      description: `Uploaded at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} • ${Math.round(file.size / 1024)} KB`,
+      title: title,
+      subject: "Exam Upload",
+      description: `${files.length} page(s) uploaded at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`,
       isCustom: true,
-      file: file
+      files: files
     };
     assignmentsList.unshift(newAssignment);
     renderBinderList();
   }
 
-  if (!apiKey) {
-    pendingUploadFile = file;
-    inputApiKeyEl.placeholder = "AIzaSy... (Paste Gemini API key to grade custom upload)";
-    apiModalEl.style.display = "flex";
-    return;
-  }
-
   showLoading(true);
   stopVoice();
-  activeSheetNameEl.textContent = `Uploaded: ${file.name}`;
+  activeSheetNameEl.textContent = isMulti ? `Exam: ${files.length} Pages` : `Uploaded: ${files[0].name}`;
   document.querySelectorAll(".sample-card").forEach(c => {
     c.classList.toggle("active", c.dataset.id === currentSampleId);
   });
 
   const formData = new FormData();
-  formData.append("file", file);
-  formData.append("api_key", apiKey);
+  files.forEach(f => formData.append("files", f));
+  // Also pass primary file for backward compatibility
+  formData.append("file", files[0]);
+  if (apiKey) formData.append("api_key", apiKey);
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 25000);
+  const timeoutId = setTimeout(() => controller.abort(), 35000);
 
   try {
     const res = await fetch("/api/grade", {
@@ -485,11 +496,11 @@ async function gradeUploadedFile(file, addToList = true) {
   } catch (err) {
     clearTimeout(timeoutId);
     const msg = err.name === "AbortError" 
-      ? "Grading request timed out after 25s. Google AI servers took longer than expected. Click Retry." 
+      ? "Grading request timed out. Google AI servers took longer than expected. Click Retry." 
       : err.message;
     showError(
       msg,
-      () => gradeUploadedFile(file),
+      () => gradeUploadedFiles(fileList, false),
       () => {
         // Fallback to user photo ground truth if applicable
         const sampleCard = document.querySelector(".sample-card[data-id='user_math_photo.jpg']");
@@ -499,6 +510,156 @@ async function gradeUploadedFile(file, addToList = true) {
   } finally {
     showLoading(false);
   }
+}
+
+// Backward-compatible single-file alias
+async function gradeUploadedFile(file, addToList = true) {
+  return gradeUploadedFiles([file], addToList);
+}
+
+// Multi-Page Navigation Tab Bar
+function renderPageTabs(pages) {
+  const pageTabsBarEl = document.getElementById("page-tabs-bar");
+  const pageTabsListEl = document.getElementById("page-tabs-list");
+  if (!pageTabsBarEl || !pageTabsListEl) return;
+
+  if (!pages || pages.length <= 1) {
+    pageTabsBarEl.style.display = "none";
+    return;
+  }
+
+  pageTabsBarEl.style.display = "flex";
+  pageTabsListEl.innerHTML = "";
+
+  pages.forEach((page, idx) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = `page-tab-btn ${idx === activePageIndex ? "active" : ""}`;
+    btn.innerHTML = `📄 Page ${page.page_number || (idx + 1)}`;
+    btn.addEventListener("click", () => {
+      switchPage(idx);
+    });
+    pageTabsListEl.appendChild(btn);
+  });
+}
+
+function switchPage(pageIndex) {
+  if (!currentWorksheetData || !currentWorksheetData.pages) return;
+  const pages = currentWorksheetData.pages;
+  if (!pages[pageIndex]) return;
+
+  activePageIndex = pageIndex;
+  const page = pages[pageIndex];
+
+  document.querySelectorAll(".page-tab-btn").forEach((btn, idx) => {
+    btn.classList.toggle("active", idx === pageIndex);
+  });
+
+  sheetImageEl.src = page.image_url;
+  requestAnimationFrame(() => {
+    drawAnnotations(page.annotations || []);
+    renderQuestionCards(page.annotations || []);
+  });
+}
+
+// Question Breakdown Panel (SmartLearners simplicity)
+function renderQuestionCards(annotations) {
+  const listEl = document.getElementById("question-cards-list");
+  if (!listEl) return;
+  listEl.innerHTML = "";
+
+  if (!annotations || !annotations.length) {
+    listEl.innerHTML = `<p class="empty-cards-placeholder">No questions detected on this sheet.</p>`;
+    return;
+  }
+
+  annotations.forEach((ann, idx) => {
+    const isCorrect = ann.status === "correct";
+    const card = document.createElement("div");
+    card.className = `question-card ${isCorrect ? "correct-card" : "incorrect-card"}`;
+    card.id = `q-card-${idx}`;
+
+    const qNum = ann.question_number || (idx + 1);
+    const marks = isCorrect ? "1 / 1 Marks" : "0 / 1 Marks";
+    const statusText = isCorrect ? "✓ Correct" : "Needs Revision";
+    const pillClass = isCorrect ? "correct-pill" : "revision-pill";
+
+    card.innerHTML = `
+      <div class="q-header">
+        <span class="q-title">Question ${qNum}</span>
+        <span class="q-marks-pill ${pillClass}">${marks} • ${statusText}</span>
+      </div>
+      <div class="q-snippet">${escapeHtml(ann.extracted_text || "")}</div>
+      <div class="q-note"><strong>${isCorrect ? "Teacher Note:" : "Correction:"}</strong> ${escapeHtml(ann.teacher_note || "")}</div>
+      <div class="q-actions-row">
+        <button type="button" class="btn-listen-q" id="btn-listen-q-${idx}">
+          🔊 Listen (Q${qNum})
+        </button>
+        <span style="font-size: 10px; color: #94a3b8;">Click card to highlight</span>
+      </div>
+    `;
+
+    card.addEventListener("click", () => {
+      highlightAnnotation(idx);
+    });
+
+    const btnListen = card.querySelector(`#btn-listen-q-${idx}`);
+    btnListen.addEventListener("click", (e) => {
+      e.stopPropagation();
+      playQuestionAudio(ann, qNum, btnListen);
+    });
+
+    listEl.appendChild(card);
+  });
+}
+
+// Dedicated Question-wise Audio Player (Only on Click!)
+function playQuestionAudio(ann, qNum, triggerBtn = null) {
+  stopVoice();
+  let exp = ann.spoken_explanation;
+  if (currentSelectedLang === "hi" && ann.spoken_explanation_hi) {
+    exp = ann.spoken_explanation_hi;
+  } else if (currentSelectedLang === "mr" && ann.spoken_explanation_mr) {
+    exp = ann.spoken_explanation_mr;
+  }
+
+  // Show active audio playback banner
+  const audioBannerEl = document.getElementById("audio-playback-banner");
+  const audioBannerTitleEl = document.getElementById("audio-banner-title");
+  if (audioBannerEl && audioBannerTitleEl) {
+    audioBannerEl.style.display = "flex";
+    audioBannerTitleEl.textContent = `🔊 Explaining Question ${qNum}...`;
+  }
+
+  document.querySelectorAll(".btn-listen-q").forEach(b => b.classList.remove("playing"));
+  if (triggerBtn) triggerBtn.classList.add("playing");
+
+  const directAudioUrl = `/audio/q${ann.question_number}_${currentSelectedVoiceId}.mp3`;
+  speakText(exp, currentSelectedLang, currentSelectedVoiceId, directAudioUrl);
+}
+
+// Paper-Aware Teacher Chatbot Initialization
+function initTeacherChat(data) {
+  chatHistory = [];
+  const chatContainer = document.getElementById("chat-messages");
+  if (!chatContainer) return;
+
+  const teacherName = currentSelectedLang === "hi" ? "श्री वर्मा" : (currentSelectedLang === "mr" ? "सौ. कुलकर्णी" : "Mrs. Davis");
+  const scoreText = data.overall_score || "1 / 3";
+
+  chatContainer.innerHTML = `
+    <div class="chat-msg teacher-msg">
+      <div class="msg-avatar">🧑‍🏫</div>
+      <div class="msg-bubble">
+        <div class="msg-author">${teacherName} • AI Teacher</div>
+        <div class="msg-text">Hello! I've graded your exam (Score: ${scoreText}). Click <strong>🔊 Listen</strong> on any problem in the Question Breakdown, or ask me below why any step was marked right or wrong!</div>
+      </div>
+    </div>
+  `;
+
+  if (talkBackInputEl) talkBackInputEl.disabled = false;
+  if (btnMicEl) btnMicEl.disabled = false;
+  if (btnSendQuestionEl) btnSendQuestionEl.disabled = false;
 }
 
 // Render Results on Screen & Canvas
@@ -652,14 +813,30 @@ function renderGradedWorksheet(data) {
   const btnDeleteActive = document.getElementById("btn-delete-active-sheet");
   if (btnDeleteActive) btnDeleteActive.style.display = "inline-flex";
 
-  // Set Transcript in active language
-  updateTranscriptForLanguage();
+  // Setup Multi-Page Exam Pages
+  activePageIndex = 0;
+  const pages = (data.pages && data.pages.length) ? data.pages : [
+    {
+      page_number: 1,
+      title: "Page 1",
+      image_url: data.image_url,
+      annotations: data.annotations || []
+    }
+  ];
+  data.pages = pages;
+  renderPageTabs(pages);
 
-  // Load Image and Overlay Markings
-  sheetImageEl.src = data.image_url;
+  // Populate Question-wise Breakdown Cards (SmartLearners style)
+  renderQuestionCards(data.annotations || []);
+
+  // Initialize Paper-Aware Teacher Chatbot
+  initTeacherChat(data);
+
+  // Load Image and Overlay Markings for active page
+  sheetImageEl.src = pages[0].image_url;
   const triggerDraw = () => {
     requestAnimationFrame(() => {
-      drawAnnotations(data.annotations);
+      drawAnnotations(pages[0].annotations || []);
     });
   };
 
@@ -668,17 +845,7 @@ function renderGradedWorksheet(data) {
     triggerDraw();
   }
 
-  // Auto-play voice feedback after 0.6s in active language
-  setTimeout(() => {
-    let script = data.voice_script || "";
-    if (currentSelectedLang === "hi" && data.voice_script_hi) {
-      script = data.voice_script_hi;
-    } else if (currentSelectedLang === "mr" && data.voice_script_mr) {
-      script = data.voice_script_mr;
-    }
-    const directUrl = `/audio/walkthrough_${currentSelectedVoiceId}.mp3`;
-    speakText(script, currentSelectedLang, currentSelectedVoiceId, directUrl);
-  }, 600);
+  // NOTE: Voice output is strictly ON-CLICK ONLY (Question-wise). Auto-play is completely disabled.
 }
 
 // Draw Digital Teacher Ink over Image using 100% Pure Relative Coordinates (%)
@@ -750,27 +917,16 @@ function drawAnnotations(annotations) {
       badgeEl.innerHTML = `<span class="note-pointer">↳</span> <strong>Q${ann.question_number}:</strong> ${formattedNote}`;
     }
 
-    // Interactive clicks (localized to active language with instant audio streaming)
-    const playQuestionAudio = () => {
-      highlightAnnotation(idx);
-      let exp = ann.spoken_explanation;
-      if (currentSelectedLang === "hi" && ann.spoken_explanation_hi) {
-        exp = ann.spoken_explanation_hi;
-      } else if (currentSelectedLang === "mr" && ann.spoken_explanation_mr) {
-        exp = ann.spoken_explanation_mr;
-      }
-      const directAudioUrl = `/audio/q${ann.question_number}_${currentSelectedVoiceId}.mp3`;
-      speakText(exp, currentSelectedLang, currentSelectedVoiceId, directAudioUrl);
-    };
-
     boxEl.addEventListener("click", (e) => {
       e.stopPropagation();
-      playQuestionAudio();
+      highlightAnnotation(idx);
+      playQuestionAudio(ann, ann.question_number);
     });
 
     badgeEl.addEventListener("click", (e) => {
       e.stopPropagation();
-      playQuestionAudio();
+      highlightAnnotation(idx);
+      playQuestionAudio(ann, ann.question_number);
     });
 
     // Pinned directly inside box container but positioned outside its borders
@@ -784,6 +940,14 @@ function highlightAnnotation(index) {
   const target = document.getElementById(`box-ann-${index}`);
   if (target) {
     target.classList.add("active");
+  }
+
+  // Also highlight corresponding question card in right panel
+  document.querySelectorAll(".question-card").forEach(c => c.classList.remove("active"));
+  const targetCard = document.getElementById(`q-card-${index}`);
+  if (targetCard) {
+    targetCard.classList.add("active");
+    targetCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 }
 
@@ -1060,53 +1224,138 @@ function resetVoiceUI() {
   voiceBtnIconEl.textContent = "▶";
   voiceBtnTextEl.textContent = "Listen to Teacher Feedback";
   btnPlayVoiceEl.classList.remove("pulse-attention");
+
+  const audioBannerEl = document.getElementById("audio-playback-banner");
+  if (audioBannerEl) audioBannerEl.style.display = "none";
+  document.querySelectorAll(".btn-listen-q").forEach(b => b.classList.remove("playing"));
 }
 
-// Two-way Voice: Student Asks Teacher Follow-up
+// Two-way Voice & Paper-Aware Teacher Chatbot
 async function askTeacherFollowUp(questionText) {
-  if (!questionText.trim() || !currentWorksheetData) return;
-
-  transcriptBodyEl.innerHTML += `
-    <div style="margin-top: 14px; padding: 10px; background: rgba(59, 130, 246, 0.15); border-left: 3px solid #3b82f6; border-radius: 4px;">
-      <strong>You asked:</strong> "${questionText}"
-    </div>
-  `;
+  if (!questionText || !questionText.trim() || !currentWorksheetData) return;
+  const query = questionText.trim();
   talkBackInputEl.value = "";
-  micStatusEl.textContent = "Teacher is thinking...";
+
+  const chatContainer = document.getElementById("chat-messages");
+  if (chatContainer) {
+    chatContainer.innerHTML += `
+      <div class="chat-msg student-msg">
+        <div class="msg-avatar">🧑</div>
+        <div class="msg-bubble">
+          <div class="msg-text">${escapeHtml(query)}</div>
+        </div>
+      </div>
+    `;
+    chatContainer.scrollTop = chatContainer.scrollHeight;
+  }
+
+  // Switch to Chat Tab if not currently active
+  const tabBtnChat = document.getElementById("tab-btn-chat");
+  const tabPanelChat = document.getElementById("tab-panel-chat");
+  const tabBtnQuestions = document.getElementById("tab-btn-questions");
+  const tabPanelQuestions = document.getElementById("tab-panel-questions");
+  if (tabBtnChat && tabBtnQuestions && tabPanelChat && tabPanelQuestions) {
+    tabBtnChat.classList.add("active");
+    tabBtnQuestions.classList.remove("active");
+    tabPanelChat.style.display = "flex";
+    tabPanelQuestions.style.display = "none";
+  }
+
+  if (micStatusEl) micStatusEl.textContent = "Teacher is reviewing your paper...";
+  if (btnSendQuestionEl) btnSendQuestionEl.disabled = true;
 
   try {
     const res = await fetch("/api/ask-teacher", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        user_query: questionText,
+        user_query: query,
         worksheet_context: currentWorksheetData,
+        chat_history: chatHistory,
         api_key: apiKey,
         language: currentSelectedLang
       })
     });
     const result = await res.json();
-    
-    const teacherName = currentSelectedLang === "hi" ? "श्रीमती शर्मा" : (currentSelectedLang === "mr" ? "सौ. कुलकर्णी" : "Mrs. Davis");
-    transcriptBodyEl.innerHTML += `
-      <div style="margin-top: 10px; padding: 10px; background: rgba(34, 197, 94, 0.1); border-left: 3px solid #22c55e; border-radius: 4px;">
-        <strong>${teacherName}:</strong> "${result.reply}"
-      </div>
-    `;
-    transcriptBodyEl.scrollTop = transcriptBodyEl.scrollHeight;
-    speakText(result.reply, currentSelectedLang);
+    const replyText = result.reply || "Let's review the notes on your worksheet!";
+
+    // Save turn to chat history
+    chatHistory.push({ role: "user", content: query });
+    chatHistory.push({ role: "teacher", content: replyText });
+
+    const teacherName = currentSelectedLang === "hi" ? "श्री वर्मा" : (currentSelectedLang === "mr" ? "सौ. कुलकर्णी" : "Mrs. Davis");
+    if (chatContainer) {
+      const msgId = "t-msg-" + Date.now();
+      chatContainer.innerHTML += `
+        <div class="chat-msg teacher-msg" id="${msgId}">
+          <div class="msg-avatar">🧑‍🏫</div>
+          <div class="msg-bubble">
+            <div class="msg-author">${teacherName} • AI Teacher</div>
+            <div class="msg-text">${escapeHtml(replyText)}</div>
+            <div class="msg-footer">
+              <button type="button" class="btn-read-msg" title="Read Aloud">🔊 Read Aloud</button>
+            </div>
+          </div>
+        </div>
+      `;
+      chatContainer.scrollTop = chatContainer.scrollHeight;
+
+      // Attach voice button to read aloud on demand
+      const newMsg = document.getElementById(msgId);
+      if (newMsg) {
+        const readBtn = newMsg.querySelector(".btn-read-msg");
+        if (readBtn) {
+          readBtn.addEventListener("click", () => {
+            speakText(replyText, currentSelectedLang, currentSelectedVoiceId);
+          });
+        }
+      }
+    }
   } catch (err) {
     console.error("Ask teacher error:", err);
   } finally {
-    micStatusEl.textContent = "Press 🎙️ or type to ask follow-up questions";
+    if (micStatusEl) micStatusEl.textContent = "Press 🎙️ or type to ask about your exam paper";
+    if (btnSendQuestionEl) btnSendQuestionEl.disabled = false;
   }
+}
+
+// Setup Tutor Tabs (Question Breakdown vs Paper-Aware Chat)
+function setupTutorTabs() {
+  const tabBtnQuestions = document.getElementById("tab-btn-questions");
+  const tabBtnChat = document.getElementById("tab-btn-chat");
+  const tabPanelQuestions = document.getElementById("tab-panel-questions");
+  const tabPanelChat = document.getElementById("tab-panel-chat");
+
+  if (tabBtnQuestions && tabBtnChat && tabPanelQuestions && tabPanelChat) {
+    tabBtnQuestions.addEventListener("click", () => {
+      tabBtnQuestions.classList.add("active");
+      tabBtnChat.classList.remove("active");
+      tabPanelQuestions.style.display = "flex";
+      tabPanelChat.style.display = "none";
+    });
+
+    tabBtnChat.addEventListener("click", () => {
+      tabBtnChat.classList.add("active");
+      tabBtnQuestions.classList.remove("active");
+      tabPanelChat.style.display = "flex";
+      tabPanelQuestions.style.display = "none";
+    });
+  }
+
+  // Suggestion Chips Click Handlers
+  document.querySelectorAll(".chip-btn").forEach(chip => {
+    chip.addEventListener("click", () => {
+      const query = chip.dataset.query || chip.textContent;
+      askTeacherFollowUp(query);
+    });
+  });
 }
 
 // Speech Recognition for Mic Button
 function initSpeechRecognition() {
   const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
   if (!SpeechRec) {
-    btnMicEl.title = "Microphone not supported in this browser. Use text box!";
+    if (btnMicEl) btnMicEl.title = "Microphone not supported in this browser. Use text box!";
     return;
   }
 
@@ -1116,8 +1365,8 @@ function initSpeechRecognition() {
   speechRecognition.lang = "en-US";
 
   speechRecognition.onstart = () => {
-    btnMicEl.classList.add("recording");
-    micStatusEl.textContent = "Listening... Speak your question now!";
+    if (btnMicEl) btnMicEl.classList.add("recording");
+    if (micStatusEl) micStatusEl.textContent = "Listening... Speak your question now!";
   };
 
   speechRecognition.onresult = (event) => {
@@ -1128,36 +1377,35 @@ function initSpeechRecognition() {
 
   speechRecognition.onerror = (e) => {
     console.warn("Speech recognition error:", e);
-    btnMicEl.classList.remove("recording");
-    micStatusEl.textContent = "Speech recognition stopped.";
+    if (btnMicEl) btnMicEl.classList.remove("recording");
+    if (micStatusEl) micStatusEl.textContent = "Speech recognition stopped.";
   };
 
   speechRecognition.onend = () => {
-    btnMicEl.classList.remove("recording");
-    micStatusEl.textContent = "Press 🎙️ or type to ask follow-up questions";
+    if (btnMicEl) btnMicEl.classList.remove("recording");
+    if (micStatusEl) micStatusEl.textContent = "Press 🎙️ or type to ask about your exam paper";
   };
 }
 
 // Setup Event Listeners
 function setupEventListeners() {
-  // Voice Controls
-  btnPlayVoiceEl.addEventListener("click", () => {
-    btnPlayVoiceEl.classList.remove("pulse-attention");
-    if (currentWorksheetData) {
-      let script = currentWorksheetData.voice_script || "";
-      if (currentSelectedLang === "hi" && currentWorksheetData.voice_script_hi) {
-        script = currentWorksheetData.voice_script_hi;
-      } else if (currentSelectedLang === "mr" && currentWorksheetData.voice_script_mr) {
-        script = currentWorksheetData.voice_script_mr;
+  setupTutorTabs();
+
+  // Voice Controls (Stop button in active banner)
+  if (btnStopVoiceEl) {
+    btnStopVoiceEl.addEventListener("click", stopVoice);
+  }
+  if (btnPlayVoiceEl) {
+    btnPlayVoiceEl.addEventListener("click", () => {
+      if (currentWorksheetData) {
+        let script = currentWorksheetData.voice_script || "";
+        const directAudioUrl = `/audio/walkthrough_${currentSelectedVoiceId}.mp3`;
+        speakText(script, currentSelectedLang, currentSelectedVoiceId, directAudioUrl);
       }
-      const directAudioUrl = `/audio/walkthrough_${currentSelectedVoiceId}.mp3`;
-      speakText(script, currentSelectedLang, currentSelectedVoiceId, directAudioUrl);
-    }
-  });
+    });
+  }
 
-  btnStopVoiceEl.addEventListener("click", stopVoice);
-
-  // Voice Persona and Language Selector Dropdown (English Female/Male, Hindi Shikshak, Marathi Shikshika)
+  // Voice Persona and Language Selector Dropdown (Silent on change - strictly NO auto-play)
   if (voicePersonaSelectEl) {
     voicePersonaSelectEl.addEventListener("change", (e) => {
       const selectedVal = e.target.value;
@@ -1165,65 +1413,64 @@ function setupEventListeners() {
       const avatarEl = document.getElementById("tutor-avatar");
       const nameEl = document.getElementById("tutor-name");
 
-      let greeting = "";
       if (selectedVal === "en-male") {
         currentSelectedLang = "en";
-        if (voiceTypeTagEl) voiceTypeTagEl.textContent = "English Coach (Male)";
         if (avatarEl) avatarEl.textContent = "🧑‍🏫";
-        if (nameEl) nameEl.textContent = "English Coach (Guy)";
-        greeting = "Hey there! Coach Guy here. Let's look over your answers and sharpen your skills.";
+        if (nameEl) nameEl.textContent = "Coach Guy";
       } else if (selectedVal === "en-female") {
         currentSelectedLang = "en";
-        if (voiceTypeTagEl) voiceTypeTagEl.textContent = "English (Female)";
         if (avatarEl) avatarEl.textContent = "👩‍🏫";
-        if (nameEl) nameEl.textContent = "Teacher Mrs. Davis";
-        greeting = "Hello! I am Mrs. Davis, your English teacher. Let's review your worksheet together.";
+        if (nameEl) nameEl.textContent = "Mrs. Davis";
       } else if (selectedVal === "hi-male") {
         currentSelectedLang = "hi";
-        if (voiceTypeTagEl) voiceTypeTagEl.textContent = "हिन्दी (शिक्षक)";
         if (avatarEl) avatarEl.textContent = "👨‍🏫";
-        if (nameEl) nameEl.textContent = "श्री वर्मा (Hindi Teacher)";
-        greeting = "नमस्ते! मैं आपका शिक्षक वर्मा हूँ। आइए गलतियों को सुधारें और सही नियम सीखें।";
+        if (nameEl) nameEl.textContent = "श्री वर्मा (Hindi)";
       } else if (selectedVal === "mr-female") {
         currentSelectedLang = "mr";
-        if (voiceTypeTagEl) voiceTypeTagEl.textContent = "मराठी (शिक्षिका)";
         if (avatarEl) avatarEl.textContent = "👩‍🏫";
-        if (nameEl) nameEl.textContent = "सौ. कुलकर्णी (Marathi Teacher)";
-        greeting = "नमस्कार! मी तुमची शिक्षिका सौ. कुलकर्णी. चला तुमची वर्कशीट काळजीपूर्वक पाहूया.";
+        if (nameEl) nameEl.textContent = "सौ. कुलकर्णी (Marathi)";
       }
 
-      // Update Speech Recognition language
       if (speechRecognition) {
         speechRecognition.lang = currentSelectedLang === "hi" ? "hi-IN" : (currentSelectedLang === "mr" ? "mr-IN" : "en-US");
       }
+      // NOTE: Strictly silent! No auto-playing greeting.
+    });
+  }
 
-      // Update live transcript panel to the selected language
-      updateTranscriptForLanguage();
-
-      // Speak greeting in the newly selected language and voice immediately with instant zero-latency static audio
-      speakText(greeting, currentSelectedLang, selectedVal, `/audio/greeting_${selectedVal}.mp3`);
+  // Add Page Button in Multi-Page Tab Bar
+  const btnAddPage = document.getElementById("btn-add-page");
+  if (btnAddPage) {
+    btnAddPage.addEventListener("click", () => {
+      fileInputEl.click();
     });
   }
 
   // Talk-Back Q&A
-  btnSendQuestionEl.addEventListener("click", () => {
-    askTeacherFollowUp(talkBackInputEl.value);
-  });
-
-  talkBackInputEl.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
+  if (btnSendQuestionEl) {
+    btnSendQuestionEl.addEventListener("click", () => {
       askTeacherFollowUp(talkBackInputEl.value);
-    }
-  });
+    });
+  }
 
-  btnMicEl.addEventListener("click", () => {
-    if (!speechRecognition) {
-      alert("Microphone recognition is not supported in this browser. Please type your question in the text box.");
-      return;
-    }
-    stopVoice();
-    speechRecognition.start();
-  });
+  if (talkBackInputEl) {
+    talkBackInputEl.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        askTeacherFollowUp(talkBackInputEl.value);
+      }
+    });
+  }
+
+  if (btnMicEl) {
+    btnMicEl.addEventListener("click", () => {
+      if (!speechRecognition) {
+        alert("Microphone recognition is not supported in this browser. Please type your question in the text box.");
+        return;
+      }
+      stopVoice();
+      speechRecognition.start();
+    });
+  }
 
   // Header and Empty State Upload Buttons
   const btnHeaderUpload = document.getElementById("btn-header-upload");
@@ -1232,7 +1479,7 @@ function setupEventListeners() {
   const btnEmptyUpload = document.getElementById("btn-empty-upload");
   if (btnEmptyUpload) btnEmptyUpload.addEventListener("click", () => fileInputEl.click());
 
-  // Upload & File Browser Controls (Pinned Left)
+  // Upload & File Browser Controls (Pinned Left) - Multi-Page File Selection
   const btnBrowseFile = document.getElementById("btn-browse-file");
   if (btnBrowseFile) {
     btnBrowseFile.addEventListener("click", (e) => {
@@ -1249,54 +1496,20 @@ function setupEventListeners() {
       cameraInputEl.click();
     });
     cameraInputEl.addEventListener("change", (e) => {
-      if (e.target.files && e.target.files[0]) {
-        gradeUploadedFile(e.target.files[0]);
+      if (e.target.files && e.target.files.length > 0) {
+        gradeUploadedFiles(e.target.files);
       }
     });
   }
 
-  // Restore Default Samples Button in Binder Header
-  const btnRestoreSamples = document.getElementById("btn-restore-samples");
-  if (btnRestoreSamples) {
-    btnRestoreSamples.addEventListener("click", restoreDefaultSamples);
-  }
-
-  // Toggle Teacher Markings Button (View pure original sheet vs markings)
-  const btnToggleMarkings = document.getElementById("btn-toggle-markings");
-  let markingsVisible = true;
-  if (btnToggleMarkings) {
-    btnToggleMarkings.addEventListener("click", () => {
-      markingsVisible = !markingsVisible;
-      if (annotationOverlayEl) {
-        annotationOverlayEl.style.display = markingsVisible ? "block" : "none";
-      }
-      btnToggleMarkings.innerHTML = markingsVisible 
-        ? "<span>👁️</span> Markings: ON" 
-        : "<span style='opacity:0.6'>👁️‍🗨️</span> Markings: OFF";
-      btnToggleMarkings.style.background = markingsVisible ? "" : "rgba(255,255,255,0.12)";
-    });
-  }
-
-  // Delete / Remove Active Sheet Button in Stage Toolbar
-  const btnDeleteActive = document.getElementById("btn-delete-active-sheet");
-  if (btnDeleteActive) {
-    btnDeleteActive.addEventListener("click", () => {
-      if (currentSampleId) {
-        deleteAssignment(currentSampleId);
-      } else {
-        clearActiveWorksheet();
-      }
-    });
-  }
-
-  // Dropzone File Upload
-  dropZoneEl.addEventListener("click", () => fileInputEl.click());
-
+  // File Input and DropZone - Supports 1 or Multiple Files
   fileInputEl.addEventListener("change", (e) => {
-    if (e.target.files && e.target.files[0]) {
-      gradeUploadedFile(e.target.files[0]);
+    if (e.target.files && e.target.files.length > 0) {
+      gradeUploadedFiles(e.target.files);
     }
   });
+
+  dropZoneEl.addEventListener("click", () => fileInputEl.click());
 
   dropZoneEl.addEventListener("dragover", (e) => {
     e.preventDefault();
@@ -1310,8 +1523,8 @@ function setupEventListeners() {
   dropZoneEl.addEventListener("drop", (e) => {
     e.preventDefault();
     dropZoneEl.classList.remove("dragover");
-    if (e.dataTransfer.files && e.dataTransfer.files[0]) {
-      gradeUploadedFile(e.dataTransfer.files[0]);
+    if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+      gradeUploadedFiles(e.dataTransfer.files);
     }
   });
 

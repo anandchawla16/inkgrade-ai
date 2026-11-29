@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Crimson+Pro:ital,wght@0,500;0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/styles.css?v=v13_active_gemini_models">
+  <link rel="stylesheet" href="/styles.css?v=v14_multipage_smartlearners_simplicity">
 </head>
 <body>
 
@@ -53,24 +53,24 @@
       <!-- 📤 UPLOAD & FILE BROWSER SECTION (ALWAYS ON LEFT SIDE) -->
       <div class="panel-section upload-browser-section" id="upload-browser-section">
         <div class="section-header-row">
-          <h3 class="section-title">📤 Upload & Browse</h3>
-          <span class="left-fixed-badge" title="Permanently pinned on the left side">Pinned Left</span>
+          <h3 class="section-title">📤 Upload Exam</h3>
+          <span class="left-fixed-badge" title="Upload 1 or more exam pages">Multi-Page</span>
         </div>
-        <p class="section-desc">Drop student worksheet photo, scanned assignment, or click to browse:</p>
+        <p class="section-desc">Drop handwritten exam sheets, test papers, or browse (select 1 or multiple photos):</p>
         
         <div class="upload-zone" id="drop-zone">
-          <input type="file" id="file-input" accept="image/*" style="display: none;">
+          <input type="file" id="file-input" accept="image/*" multiple style="display: none;">
           <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;">
           <div class="upload-icon">📁</div>
-          <div class="upload-text"><strong>Drop student worksheet</strong> or click to browse</div>
-          <div class="upload-hint">Supports phone photos, handwriting, JPG, PNG, WebP</div>
+          <div class="upload-text"><strong>Drop exam worksheet(s)</strong> or click to browse</div>
+          <div class="upload-hint">Upload single or multi-page exams (JPG, PNG, WebP)</div>
           
           <div class="upload-actions-row">
             <button type="button" class="btn-browse-file" id="btn-browse-file">
-              📂 Browse Files
+              📂 Browse (Multi-Page)
             </button>
             <button type="button" class="btn-camera-snap" id="btn-camera-snap">
-              📷 Camera / Photo
+              📷 Camera
             </button>
           </div>
         </div>
@@ -170,7 +170,7 @@
           </span>
           <!-- Live Telemetry Badge directly in the toolbar so it's always in view -->
           <div class="toolbar-telemetry-pill" id="toolbar-telemetry-pill" style="display: none;">
-            <span class="tb-item">⚡ <strong id="tb-model">Gemini 3.8 Flash</strong></span>
+            <span class="tb-item">⚡ <strong id="tb-model">Gemini Flash</strong></span>
             <span class="tb-item">🪙 <strong id="tb-tokens">1,030</strong> tokens</span>
             <span class="tb-item highlight-green">💵 <strong id="tb-cost">$0.0002</strong> (~0.02¢)</span>
             <span class="tb-item">⏱️ <strong id="tb-lat">1.15s</strong></span>
@@ -186,6 +186,15 @@
             <span>🗑️</span> Remove Sheet
           </button>
         </div>
+      </div>
+
+      <!-- Multi-Page Exam Navigation Bar (Displayed when submission has multiple pages or custom uploads) -->
+      <div class="page-tabs-bar" id="page-tabs-bar" style="display: none;">
+        <span class="page-tabs-label">📄 Exam Pages:</span>
+        <div class="page-tabs-list" id="page-tabs-list">
+          <!-- Injected dynamically: Page 1, Page 2 ... -->
+        </div>
+        <button type="button" class="btn-add-page" id="btn-add-page" title="Add another page to this exam">+ Add Page</button>
       </div>
 
       <div class="stage-viewport" id="stage-viewport">
@@ -293,13 +302,13 @@
       </div>
     </section>
 
-    <!-- Right Panel: The Voice Tutor Console -->
+    <!-- Right Panel: Simple, Clean Evaluation & Paper-Aware Tutor (SmartLearners simplicity) -->
     <aside class="sidebar-right">
       <div class="tutor-header">
         <div class="tutor-avatar" id="tutor-avatar">🧑‍🏫</div>
         <div class="tutor-meta">
-          <div class="tutor-name" id="tutor-name">English Coach (Guy)</div>
-          <div class="tutor-role" id="tutor-role">Audio Walkthrough & Explanations</div>
+          <div class="tutor-name" id="tutor-name">Mrs. Davis</div>
+          <div class="tutor-role" id="tutor-role">AI Teacher & Exam Coach</div>
         </div>
         <div class="voice-badge">
           <span class="pulse-indicator" id="pulse-indicator"></span>
@@ -307,72 +316,86 @@
         </div>
       </div>
 
-      <!-- Voice Persona & Natural Language Selector -->
-      <div class="voice-selector-group">
-        <label for="voice-persona-select" class="voice-select-label">
-          <span>🎙️ Voice & Language</span>
-          <span class="voice-type-tag" id="voice-type-tag">English Coach (Male)</span>
-        </label>
-        <select id="voice-persona-select" class="voice-select-dropdown">
-          <option value="en-male" selected>🧑‍🏫 English Coach - Male (Neutral Accent)</option>
-          <option value="en-female">👩‍🏫 English - Female (Teacher Mrs. Davis)</option>
-          <option value="hi-male">👨‍🏫 Hindi - शिक्षक Male (श्री वर्मा)</option>
-          <option value="mr-female">👩‍🏫 Marathi - शिक्षिका Female (सौ. कुलकर्णी)</option>
+      <!-- Compact Voice Persona / Language Selector -->
+      <div class="voice-selector-compact">
+        <span class="voice-compact-label">🗣️ Voice Tutor:</span>
+        <select id="voice-persona-select" class="voice-select-dropdown-sm">
+          <option value="en-female" selected>Mrs. Davis (English)</option>
+          <option value="en-male">Coach Guy (English)</option>
+          <option value="hi-male">श्री वर्मा (हिन्दी शिक्षक)</option>
+          <option value="mr-female">सौ. कुलकर्णी (मराठी शिक्षिका)</option>
         </select>
       </div>
 
-      <!-- Sound Bar & Stop Button Row -->
-      <div class="waveform-stop-row">
-        <div class="waveform-container" id="waveform-box">
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
-          <div class="waveform-bar"></div>
+      <!-- Active Audio Playing Bar (Appears when voice is speaking) -->
+      <div class="audio-playback-banner" id="audio-playback-banner" style="display: none;">
+        <div class="audio-banner-left">
+          <div class="waveform-container active" id="waveform-box">
+            <div class="waveform-bar"></div>
+            <div class="waveform-bar"></div>
+            <div class="waveform-bar"></div>
+            <div class="waveform-bar"></div>
+            <div class="waveform-bar"></div>
+            <div class="waveform-bar"></div>
+            <div class="waveform-bar"></div>
+            <div class="waveform-bar"></div>
+          </div>
+          <span class="audio-banner-title" id="audio-banner-title">Playing Explanation...</span>
         </div>
-        <button id="btn-stop-voice" class="btn-stop-compact" title="Stop Audio Playback" disabled>
+        <button id="btn-stop-voice" class="btn-stop-compact" title="Stop Audio">
           ⏹ Stop
         </button>
       </div>
 
-      <!-- Voice Controls -->
-      <div class="voice-controls">
-        <button id="btn-play-voice" class="btn-voice-primary" disabled>
-          <span id="voice-btn-icon">▶</span>
-          <span id="voice-btn-text">Listen to Teacher Feedback</span>
+      <!-- Clean Tab Switcher: Question Breakdown vs Paper-Aware Chat -->
+      <div class="tutor-tab-switch">
+        <button class="tutor-tab-btn active" id="tab-btn-questions" data-target="tab-panel-questions">
+          📋 Question Breakdown
+        </button>
+        <button class="tutor-tab-btn" id="tab-btn-chat" data-target="tab-panel-chat">
+          💬 Teacher Chat <span class="chat-count-dot" id="chat-count-dot" style="display: none;"></span>
         </button>
       </div>
 
-      <!-- Two-Way Voice: Talk to the Teacher (Moved UP so it's always in direct view!) -->
-      <div class="talk-back-section">
-        <div class="talk-back-label">Ask the Teacher a Question</div>
-        <div class="talk-back-input-group">
-          <input type="text" id="talk-back-input" placeholder="e.g. 'Why did you mark #2 wrong?'" disabled>
-          <button id="btn-mic" class="btn-mic" title="Speak via Microphone" disabled>
-            🎙️
-          </button>
-          <button id="btn-send-question" class="btn-send" disabled>
-            ➔
-          </button>
+      <!-- Tab 1: Question-wise Evaluation Breakdown (Simple like SmartLearners) -->
+      <div class="tutor-tab-panel active" id="tab-panel-questions">
+        <div class="questions-panel-header">
+          <span class="panel-subtitle">Click <strong>🔊 Listen</strong> for question-wise voice explanation:</span>
         </div>
-        <div class="mic-status" id="mic-status">Press 🎙️ or type to ask follow-up questions</div>
+        <div class="question-cards-list" id="question-cards-list">
+          <p class="empty-cards-placeholder">Select or upload an exam sheet to see question-wise marks and feedback.</p>
+        </div>
       </div>
 
-      <!-- Live Spoken Transcript -->
-      <div class="transcript-section">
-        <div class="transcript-header">
-          <span>Spoken Feedback Transcript</span>
-          <span class="live-pill">Interactive</span>
+      <!-- Tab 2: Paper-Aware Teacher Chatbot -->
+      <div class="tutor-tab-panel" id="tab-panel-chat" style="display: none;">
+        <!-- Scrollable Chat Messages Container -->
+        <div class="chat-messages-container" id="chat-messages">
+          <div class="chat-msg teacher-msg">
+            <div class="msg-avatar">🧑‍🏫</div>
+            <div class="msg-bubble">
+              <div class="msg-author">Mrs. Davis • AI Teacher</div>
+              <div class="msg-text">Hi! I've graded your exam paper. Ask me why you lost marks on any question, or click any problem in the Breakdown to hear my explanation!</div>
+            </div>
+          </div>
         </div>
-        <div class="transcript-body" id="transcript-body">
-          <p class="transcript-placeholder">Select a worksheet above to hear the teacher's personalized spoken walkthrough.</p>
+
+        <!-- Suggestion Chips for One-Click Inquiries -->
+        <div class="chat-chips-scroll" id="chat-chips-scroll">
+          <button type="button" class="chip-btn" data-query="Why did I lose marks in Question 1?">❓ Why is Q1 wrong?</button>
+          <button type="button" class="chip-btn" data-query="Explain Question 2 step-by-step">📐 Explain Q2</button>
+          <button type="button" class="chip-btn" data-query="Why is Question 3 100% correct?">⭐ Why is Q3 right?</button>
+          <button type="button" class="chip-btn" data-query="How can I score full marks next time?">💡 Tips to improve</button>
+        </div>
+
+        <!-- Chat Input Group -->
+        <div class="chat-input-area">
+          <div class="chat-input-row">
+            <input type="text" id="talk-back-input" placeholder="Ask about Q1, Q2, marks or steps..." disabled>
+            <button id="btn-mic" class="btn-mic-sm" title="Speak question via Microphone" disabled>🎙️</button>
+            <button id="btn-send-question" class="btn-send-sm" title="Send question" disabled>➔</button>
+          </div>
+          <div class="mic-status-text" id="mic-status">Press 🎙️ or type to ask about your exam paper</div>
         </div>
       </div>
     </aside>
@@ -400,6 +423,6 @@
     </div>
   </div>
 
-  <script src="/app.js?v=v13_active_gemini_models"></script>
+  <script src="/app.js?v=v14_multipage_smartlearners_simplicity"></script>
 </body>
 </html>
