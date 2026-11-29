@@ -669,13 +669,15 @@ def analyze_worksheet(
         contents.append(prompt)
 
         # Multi-tier candidate matrix: (model_name, api_version)
-        # Prioritizes fast 2.0-flash across v1beta and v1, then 1.5-flash fallback
+        # Prioritizes fast Gemini 2.5 Flash across v1beta and v1, then flash-latest / lite
         model_candidates = [
+            ("gemini-2.5-flash", "v1beta"),
+            ("gemini-2.5-flash", "v1"),
+            ("gemini-flash-latest", "v1beta"),
+            ("gemini-2.5-flash-lite", "v1beta"),
+            ("gemini-2.5-flash-lite", "v1"),
             ("gemini-2.0-flash", "v1beta"),
             ("gemini-2.0-flash", "v1"),
-            ("gemini-1.5-flash", "v1beta"),
-            ("gemini-1.5-flash", "v1"),
-            ("gemini-2.0-flash-lite", "v1beta"),
         ]
 
         active_candidates = []

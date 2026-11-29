@@ -74,7 +74,7 @@ def get_app_config():
     has_key = bool(os.environ.get("GEMINI_API_KEY"))
     return {
         "has_server_key": has_key,
-        "model": os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+        "model": os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
     }
 
 @app.get("/api/diagnose")
@@ -97,9 +97,9 @@ def diagnose_gemini(request: Request, key: Optional[str] = None):
                 client = genai.Client(api_key=effective_key, http_options=http_opts)
                 models = [m.name for m in client.models.list()]
                 
-                # Test active generation with fastest flash models
+                # Test active generation with fastest flash models (gemini-2.5-flash / flash-latest)
                 test_gen = None
-                for test_m in ["gemini-2.0-flash", "gemini-1.5-flash"]:
+                for test_m in ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
                     try:
                         resp = client.models.generate_content(model=test_m, contents="Say OK")
                         test_gen = f"Success with {test_m}: {resp.text.strip()[:30]}"

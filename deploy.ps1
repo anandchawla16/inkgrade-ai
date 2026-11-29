@@ -37,7 +37,7 @@ if (-not $apiKey) {
     $secureInput = Read-Host "👉 Enter your Gemini API Key (or press Enter for Demo Mode)" -AsSecureString
     $apiKey = [System.Runtime.InteropServices.Marshal]::PtrToStringAuto([System.Runtime.InteropServices.Marshal]::SecureStringToBSTR($secureInput))
     if ($apiKey -and -not (Test-Path ".env")) {
-        "GEMINI_API_KEY=$apiKey`nGEMINI_MODEL=gemini-2.0-flash" | Out-File -FilePath ".env" -Encoding utf8
+        "GEMINI_API_KEY=$apiKey`nGEMINI_MODEL=gemini-2.5-flash" | Out-File -FilePath ".env" -Encoding utf8
         Write-Host "✅ Saved key safely to .env (git-ignored & never uploaded)." -ForegroundColor Green
     }
 }
@@ -47,7 +47,7 @@ if ($apiKey) {
     gcloud run deploy $ServiceName `
         --source . `
         --region $Region `
-        --set-env-vars "GEMINI_API_KEY=$apiKey,GEMINI_MODEL=gemini-2.0-flash" `
+        --set-env-vars "GEMINI_API_KEY=$apiKey,GEMINI_MODEL=gemini-2.5-flash" `
         --allow-unauthenticated
 } else {
     Write-Host "ℹ️  Deploying in Demo Mode (pre-calibrated offline grading)..." -ForegroundColor Yellow
