@@ -249,72 +249,134 @@ async def grade_worksheet(
             detail = f"AI Vision Error: {err_str[:250]}"
         raise HTTPException(status_code=500, detail=detail)
 
-def get_paper_grounded_reply(query: str, context: dict, lang: str = "en") -> str:
+def get_paper_grounded_reply(query: str, context: dict, lang: str = "en", chat_hist: list = None) -> str:
     """
     Intelligent paper-grounded reasoning engine:
-    Answers questions about specific worksheet problems with 100% precision,
-    referencing exact numbers, student answers, and mathematical/grammar rules.
+    Dynamically answers questions about any worksheet problem by analyzing the
+    real annotations (extracted text, student answer, expected answer, teacher notes,
+    and explanations). Supports multi-turn conversation and context memory.
     """
-    q = query.lower()
+    q = query.lower().strip()
     annotations = context.get("annotations", [])
     student_name = context.get("student_name", "Student")
     overall_score = context.get("overall_score", "")
+    subject = context.get("subject", "math")
 
-    # Helper: Find question by query keyword with strict word boundary checking
+    incorrect_anns = [a for a in annotations if a.get("status") == "incorrect"]
+    correct_anns = [a for a in annotations if a.get("status") == "correct"]
+
+    # 1. Direct number matching with word boundaries (e.g., 'Q1', 'Question 2', '#3')
     target_q = None
-    if re.search(r'\b(q3|question\s*3|problem\s*3|third|#3)\b', q) or "negative" in q or "pemdas" in q or "simplify" in q or re.search(r'\b3\b', q):
-        target_q = next((a for a in annotations if a.get("question_number") == 3), None)
-    elif re.search(r'\b(q2|question\s*2|problem\s*2|second|#2)\b', q) or "algebra" in q or "transpos" in q or "sign" in q or "2x" in q or re.search(r'\b2\b', q):
-        target_q = next((a for a in annotations if a.get("question_number") == 2), None)
-    elif re.search(r'\b(q1|question\s*1|problem\s*1|first|#1)\b', q) or "fraction" in q or "denominator" in q or re.search(r'\b1\b', q):
-        target_q = next((a for a in annotations if a.get("question_number") == 1), None)
+    m = re.search(r'\b(?:q|question|problem|#)\s*([1-9]|10)\b', q)
+    if m:
+        num = int(m.group(1))
+        target_q = next((a for a in annotations if a.get("question_number") == num), None)
 
+    # 2. Ordinal words
+    if not target_q:
+        ordinals = {'first': 1, 'second': 2, 'third': 3, 'fourth': 4, 'fifth': 5}
+        for word, num in ordinals.items():
+            if re.search(r'\b' + word + r'\b', q):
+                target_q = next((a for a in annotations if a.get("question_number") == num), None)
+                if target_q:
+                    break
+
+    # 3. Standalone digit (e.g. "what about 2", but ignore percentages like 100%)
+    if not target_q:
+        m_digit = re.search(r'\b([1-9]|10)\b', q)
+        if m_digit and not re.search(r'\b' + m_digit.group(1) + r'%\b', q):
+            num = int(m_digit.group(1))
+            target_q = next((a for a in annotations if a.get("question_number") == num), None)
+
+    # 4. Contextual memory: if follow-up, look back at previous question in chat history
+    if not target_q and chat_hist:
+        for prev in reversed(chat_hist):
+            p_text = prev.get("content", "").lower()
+            m_prev = re.search(r'\b(?:q|question|problem|#)\s*([1-9]|10)\b', p_text)
+            if m_prev:
+                num = int(m_prev.group(1))
+                target_q = next((a for a in annotations if a.get("question_number") == num), None)
+                if target_q:
+                    break
+
+    # 5. Semantic keyword matching against problem content
+    if not target_q:
+        for a in annotations:
+            ann_text = ((a.get("extracted_text") or "") + " " + (a.get("teacher_note") or "")).lower()
+            keywords = [w for w in ['fraction', 'denominator', 'transpos', 'algebra', 'distribut', 'pemdas', 'multiply', 'apostrophe', 'capital', 'basket', 'collar', 'quote'] if w in ann_text]
+            if any(k in q for k in keywords):
+                target_q = a
+                break
+
+    # Generate targeted explanation for the identified question
     if target_q:
-        q_num = target_q.get("question_number", 1)
-        status = target_q.get("status", "incorrect")
-        student_ans = target_q.get("student_answer", "")
-        expected_ans = target_q.get("expected_answer", "")
-        teacher_note = target_q.get("teacher_note", "")
-        spoken_exp = target_q.get("spoken_explanation", "")
+        qn = target_q.get("question_number", 1)
+        is_corr = target_q.get("status") == "correct"
+        ans = target_q.get("student_answer") or "your written step"
+        exp = target_q.get("expected_answer") or ""
+        note = target_q.get("teacher_note") or ""
+        spoken = target_q.get("spoken_explanation") or ""
+        if lang == "hi" and target_q.get("spoken_explanation_hi"):
+            spoken = target_q.get("spoken_explanation_hi")
+        elif lang == "mr" and target_q.get("spoken_explanation_mr"):
+            spoken = target_q.get("spoken_explanation_mr")
 
         if lang == "hi":
-            if q_num == 1:
-                return "प्रश्न 1 में, जब दोनों भिन्नों का हर 3 है, तो हरों को नहीं जोड़ा जाता (3 + 3 = 6 गलत है)। केवल अंशों को जोड़ें: 2 + 5 = 7। इसलिए सही उत्तर 7/3 है, 7/6 नहीं!"
-            elif q_num == 2:
-                return "प्रश्न 2 में (2x + 7 = 19), जब आप +7 को बराबर के दाईं ओर ले जाते हैं, तो चिन्ह बदलकर घटाव होता है: 19 - 7 = 12 (आपने 19 + 7 = 26 कर दिया था)। फिर 2 से भाग देने पर x = 6 आएगा!"
-            elif q_num == 3:
-                return "प्रश्न 3 आपने 100% सही किया है! (-6) × (-4) = +24 होता है, और 24 में से 5 घटाने पर 19 आता है। यह बिल्कुल सटीक उत्तर है!"
+            if is_corr:
+                return f"प्रश्न {qn} बिल्कुल सही है! आपका उत्तर '{ans}' सही है। {note} {spoken}"
+            else:
+                return f"प्रश्न {qn} में, आपने '{ans}' लिखा था, जबकि सही उत्तर '{exp}' है। {note} {spoken}"
         elif lang == "mr":
-            if q_num == 1:
-                return "प्रश्न 1 मध्ये, जेव्हा दोन्ही अपूर्णांकांचा छेद 3 आहे, तेव्हा छेद जोडायचे नसतात. फक्त अंशांची बेरीज करा: 2 + 5 = 7. म्हणून बरोबर उत्तर 7/3 आहे, 7/6 नाही!"
-            elif q_num == 2:
-                return "प्रश्न 2 मध्ये (2x + 7 = 19), पक्षांतर करताना अधिक 7 चे वजा 7 होतात: 19 - 7 = 12. मग 2 ने भागल्यावर x = 6 येतो!"
-            elif q_num == 3:
-                return "प्रश्न 3 तुम्ही अगदी बरोबर सोडवला आहे! वजा 6 गुणिले वजा 4 बरोबर धन 24, आणि 24 मधून 5 वजा केले की 19 उरतात. शाब्बास!"
+            if is_corr:
+                return f"प्रश्न {qn} अगदी बरोबर आहे! तुमचे उत्तर '{ans}' योग्य आहे. {note} {spoken}"
+            else:
+                return f"प्रश्न {qn} मध्ये, तुम्ही '{ans}' लिहिले होते, पण योग्य उत्तर '{exp}' आहे. {note} {spoken}"
 
         # English
-        if q_num == 1:
-            return "In Question 1, you added the denominators (3 + 3 = 6) to get 7/6. Remember the rule: when fractions already share a common denominator, you keep 3 and only add the numerators (2 + 5 = 7). The correct answer is 7/3!"
-        elif q_num == 2:
-            return "In Question 2 (2x + 7 = 19), when transposing +7 across the equals sign, you must subtract: 19 - 7 = 12 (instead of 19 + 7 = 26). Dividing by 2 gives x = 6!"
-        elif q_num == 3:
-            return "You solved Question 3 completely right! (-6) * (-4) is positive 24, and 24 - 5 = 19. You earned full marks on this problem!"
+        is_followup = any(w in q for w in ['more', 'explain more', 'elaborate', 'deeper', 'how do i', 'steps', 'break down'])
+        ocr_snippet = (target_q.get("extracted_text") or target_q.get("error_step") or "").replace("\n", " → ")
+        if is_corr:
+            return f"Question {qn} is 100% correct! You arrived at '{ans}'. {note} {spoken}"
+        elif is_followup:
+            return f"Let's break down Question {qn} step-by-step: looking at '{ocr_snippet}', the key rule is {note}. Working through the arithmetic correctly leads directly to {exp}!"
         else:
-            return f"In Question {q_num}, your answer was {student_ans}. Expected: {expected_ans}. {teacher_note}. {spoken_exp}"
+            return f"In Question {qn}, you wrote '{ans}', but the expected answer is '{exp}'. {note} {spoken}"
 
-    # General score / advice questions
-    if "improve" in q or "tips" in q or "better" in q or "next time" in q or "score" in q:
+    # Conversational intent handling
+    if any(w in q for w in ['hello', 'hi', 'hey', 'greetings', 'namaste']):
         if lang == "hi":
-            return f"आपकी परीक्षा का स्कोर {overall_score} है। आप प्रश्न 3 में ऋणात्मक संख्याओं के नियम बहुत अच्छे से जानते हैं! पूरे अंक लाने के लिए दो बातों का ध्यान रखें: 1) समान हर वाली भिन्नों में हर को कभी न जोड़ें, और 2) पक्षांतर करते समय चिन्ह बदलना न भूलें।"
+            return f"नमस्ते {student_name}! आपकी {subject} परीक्षा जांची जा चुकी है (स्कोर: {overall_score})। आप किस प्रश्न पर चर्चा करना चाहते हैं?"
         elif lang == "mr":
-            return f"तुमचा स्कोर {overall_score} आहे. प्रश्न 3 मधील चिन्हांचे नियम तुम्ही उत्तम वापरले आहेत! पुढील वेळी पूर्ण गुण मिळवण्यासाठी अपूर्णांक आणि पक्षांतराचे नियम पुन्हा तपासा."
-        return f"Your overall exam score is {overall_score}. You did fantastic on signed operations in Question 3! To score 100% next time, focus on two key rules: 1) Never add common denominators in fraction addition, and 2) When moving a positive term across '=', subtract it. Would you like a practice problem?"
+            return f"नमस्कार {student_name}! तुमची परीक्षा तपासली आहे (स्कोर: {overall_score})। कोणता प्रश्न समजून घ्यायचा आहे?"
+        return f"Hello {student_name}! I've graded your {subject} paper ({overall_score}). You got {len(correct_anns)} problem(s) correct. Which question would you like to review together?"
 
-    if "practice" in q or "question" in q or "example" in q:
-        return "Here is a quick practice problem to test yourself: Solve 3x + 5 = 20. Remember the transposition rule when moving +5 across the equals sign!"
+    if any(w in q for w in ['mistake', 'wrong', 'errors', 'lost marks', 'what did i get wrong', 'which one is wrong']):
+        if not incorrect_anns:
+            return "You got full marks! You have zero mistakes on this paper."
+        nums = [f"Question {a.get('question_number')}" for a in incorrect_anns]
+        return f"On this worksheet, you have corrections on {len(incorrect_anns)} problem(s): {', '.join(nums)}. Tap any question card or ask me why!"
 
-    # Default encouraging response
-    return f"Great question! On this paper, Problem 3 was spot on ({overall_score}). For Questions 1 and 2, review the red teacher notes on the worksheet, or click 'Listen to Explanation' next to any problem above!"
+    if any(w in q for w in ['right', 'correct', 'what did i get right', 'passed']):
+        if not correct_anns:
+            return "None of the questions received full marks on this attempt, but you can review each step to improve!"
+        nums = [f"Question {a.get('question_number')}" for a in correct_anns]
+        return f"You solved {len(correct_anns)} problem(s) completely right: {', '.join(nums)}! Excellent work on those."
+
+    if any(w in q for w in ['improve', 'tips', 'better', 'score', 'next time', 'advice']):
+        tips = [a.get('teacher_note') for a in incorrect_anns if a.get('teacher_note')]
+        tip_str = "; ".join(tips[:2]) if tips else "Review the red pen corrections on your paper"
+        return f"Your overall score is {overall_score}. To improve next time, focus on: {tip_str}."
+
+    if any(w in q for w in ['practice', 'give me a problem', 'quiz me', 'test me', 'another problem']):
+        if incorrect_anns:
+            first_err = incorrect_anns[0]
+            return f"Here is a practice problem based on Question {first_err.get('question_number')}: Try working through this similar problem and check your steps: {first_err.get('teacher_note')}!"
+        return "Here is a practice challenge: Solve 3x + 8 = 29. Remember the transposition rule when moving +8 across '='!"
+
+    if any(w in q for w in ['thanks', 'thank you', 'got it', 'understood', 'great', 'awesome', 'ok']):
+        return "You're very welcome! Keep up the great effort. Feel free to ask if you have any more questions about your worksheet!"
+
+    return f"I'm here to help you review your {subject} paper ({overall_score}). You can ask me why any question is right or wrong, how to solve it, or how to get full marks!"
 
 @app.post("/api/ask-teacher")
 async def ask_teacher(req: QuestionRequest):
@@ -336,7 +398,7 @@ async def ask_teacher(req: QuestionRequest):
 
     # Fallback to smart paper-grounded reasoning engine if no API key is provided
     if not effective_api_key:
-        reply = get_paper_grounded_reply(query, context, req.language or "en")
+        reply = get_paper_grounded_reply(query, context, req.language or "en", chat_hist)
         return {"reply": reply}
 
     try:
@@ -347,7 +409,7 @@ async def ask_teacher(req: QuestionRequest):
 
         system_instruction = f"""
         You are an encouraging, expert school teacher speaking directly to your student ({context.get('student_name', 'Student')}).
-        The student is asking a follow-up question about their graded exam paper.
+        The student is having an interactive conversational chat with you about their graded exam paper.
         
         Exam Context:
         - Subject: {context.get('subject', 'Mathematics')}
@@ -356,25 +418,33 @@ async def ask_teacher(req: QuestionRequest):
         {json.dumps(context.get('annotations', []), indent=2)}
         
         CRITICAL RULES:
-        1. Answer directly in {lang_name} using warm, clear, and encouraging tone.
-        2. Specifically reference the student's exact handwritten steps, numbers, and formulas.
+        1. Answer directly in {lang_name} using a warm, clear, and encouraging tone.
+        2. Specifically reference the student's exact handwritten steps, numbers, formulas, or grammar sentences.
         3. Keep your response concise (2 to 4 spoken sentences) so it sounds natural when spoken aloud.
-        4. If the student asks why an answer was marked wrong or right, explain the exact mathematical principle.
+        4. If the student asks why an answer was marked wrong or right, explain the exact mathematical or grammatical principle.
+        5. Answer conversational follow-up questions dynamically in context of previous turns.
         """
 
-        # Build multi-turn conversational content
+        # Build multi-turn conversational content using proper google-genai types
         contents = []
         for msg in chat_hist[-6:]: # Keep last 3 turns
             role = "user" if msg.get("role") in ["user", "student"] else "model"
-            contents.append({"role": role, "parts": [{"text": msg.get("content", "")}]})
-        contents.append({"role": "user", "parts": [{"text": query}]})
+            text_val = msg.get("content", "").strip()
+            if text_val:
+                contents.append(types.Content(role=role, parts=[types.Part.from_text(text=text_val)]))
+        contents.append(types.Content(role="user", parts=[types.Part.from_text(text=query)]))
 
-        for m in ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.0-flash-lite", "gemini-1.5-pro"]:
+        gen_config = types.GenerateContentConfig(
+            system_instruction=system_instruction,
+            temperature=0.7
+        )
+
+        for m in ["gemini-2.0-flash", "gemini-1.5-flash", "gemini-2.0-flash-lite"]:
             try:
                 response = client.models.generate_content(
                     model=m,
                     contents=contents,
-                    config={"system_instruction": system_instruction}
+                    config=gen_config
                 )
                 if response and response.text:
                     return {"reply": response.text.strip()}
@@ -383,12 +453,12 @@ async def ask_teacher(req: QuestionRequest):
                 continue
 
         # If live models failed, return paper-grounded reply
-        reply = get_paper_grounded_reply(query, context, req.language or "en")
+        reply = get_paper_grounded_reply(query, context, req.language or "en", chat_hist)
         return {"reply": reply}
 
     except Exception as e:
         print(f"Chat exception: {e}", flush=True)
-        reply = get_paper_grounded_reply(query, context, req.language or "en")
+        reply = get_paper_grounded_reply(query, context, req.language or "en", chat_hist)
         return {"reply": reply}
 
 import json
