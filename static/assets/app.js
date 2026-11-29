@@ -27,11 +27,59 @@
       { roll: '06', name: 'Meera Iyer', email: '' }
     ]
   };
-  var DEFAULT_COUNTS = { '7b': 28, '7a': 32, '6a': 31 };
+  var DEFAULT_COUNTS = { '7b': 6, '7a': 32, '6a': 31 };
+
+  function isJunkStudent(s) {
+    if (!s || typeof s !== 'object') return true;
+    var name = String(s.name || '').trim();
+    if (!name) return true;
+    if (/^(duplicate|duplicate roll|junk|test|sample|sample student|example student|test student|row\s*\d+|undefined|null|nan)$/i.test(name)) return true;
+    if (/duplicate roll/i.test(name)) return true;
+    return false;
+  }
+
+  function cleanStudentList(list) {
+    if (!Array.isArray(list)) return [];
+    var seenRoll = {}, seenName = {};
+    return list.filter(function (s) {
+      if (isJunkStudent(s)) return false;
+      var nameKey = String(s.name).trim().toLowerCase();
+      if (seenName[nameKey]) return false;
+      seenName[nameKey] = true;
+      if (s.roll) {
+        var rollKey = String(s.roll).trim();
+        if (seenRoll[rollKey]) return false;
+        seenRoll[rollKey] = true;
+      }
+      return true;
+    });
+  }
 
   function classes() { return store.get('classes', DEFAULT_CLASSES); }
-  function studentsOf(id) { var all = store.get('students', DEFAULT_STUDENTS); return all[id] || []; }
-  function saveStudents(id, list) { var all = store.get('students', DEFAULT_STUDENTS); all[id] = list; store.set('students', all); }
+
+  function studentsOf(id) {
+    var all = store.get('students', null);
+    if (!all) {
+      all = JSON.parse(JSON.stringify(DEFAULT_STUDENTS));
+      store.set('students', all);
+    }
+    var list = all[id] || (DEFAULT_STUDENTS[id] ? JSON.parse(JSON.stringify(DEFAULT_STUDENTS[id])) : []);
+    var cleaned = cleanStudentList(list);
+    if (cleaned.length !== list.length) {
+      all[id] = cleaned;
+      store.set('students', all);
+    }
+    return cleaned;
+  }
+
+  function saveStudents(id, list) {
+    var all = store.get('students', null);
+    if (!all) {
+      all = JSON.parse(JSON.stringify(DEFAULT_STUDENTS));
+    }
+    all[id] = cleanStudentList(list);
+    store.set('students', all);
+  }
   function currentClassId() { var m = location.search.match(/[?&]class=([^&]+)/); return m ? decodeURIComponent(m[1]) : (store.get('currentClass', '7b')); }
 
   function wireDrop(label, input) {
@@ -199,7 +247,8 @@
   function initClasses() {
     function render() {
       $('#classGrid').innerHTML = classes().map(function (c) {
-        var n = DEFAULT_COUNTS[c.id] || studentsOf(c.id).length;
+        var stu = studentsOf(c.id);
+        var n = stu ? stu.length : (DEFAULT_COUNTS[c.id] || 0);
         return '<a class="class-card" href="students.html?class=' + encodeURIComponent(c.id) + '"><span class="spine" aria-hidden="true"></span><span class="body">' +
           '<span class="label muted">' + esc(c.grade) + ' · ' + esc(c.subject) + '</span>' +
           '<span class="name">' + esc(c.name) + '</span>' +
@@ -228,21 +277,82 @@
     $('#className').textContent = cls.name + ' ' + cls.subject;
     var pending = [];
 
+    function showNotice(msg) {
+      var el = $('#rosterNotice');
+      if (!el) return;
+      el.textContent = msg;
+      el.hidden = false;
+      setTimeout(function () { el.hidden = true; }, 4000);
+    }
+
     function render() {
       var list = studentsOf(id);
       $('#studentCount').textContent = list.length;
       $('#roster').innerHTML = list.length ? list.map(function (s) {
-        return '<div class="roster-row"><span>' + esc(s.roll) + '</span><span style="font-weight:600">' + esc(s.name) + '</span><span class="muted" style="overflow:hidden;text-overflow:ellipsis">' + esc(s.email || '—') + '</span></div>';
+        return '<div class="roster-row"><span>' + esc(s.roll) + '</span><span style="font-weight:600">' + esc(s.name) + '</span><span class="muted" style="overflow:hidden;text-overflow:ellipsis">' + esc(s.email || '—') + '</span><span style="text-align:right"><button type="button" class="btn-del" data-del="' + esc(s.roll) + '" title="Remove ' + esc(s.name) + '" aria-label="Delete student">✕</button></span></div>';
       }).join('') : '<div class="small muted" style="padding:16px">No students yet. Add one below or import your class list.</div>';
+    }
+
+    $('#roster').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-del]');
+      if (!b) return;
+      var roll = b.dataset.del;
+      var curList = studentsOf(id);
+      var removed = curList.filter(function (s) { return String(s.roll) === String(roll); })[0];
+      var nextList = curList.filter(function (s) { return String(s.roll) !== String(roll); });
+      saveStudents(id, nextList);
+      showNotice('Removed ' + (removed ? removed.name : 'Roll #' + roll) + ' from roster.');
+      render();
+    });
+
+    var cleanBtn = $('#cleanJunkBtn');
+    if (cleanBtn) {
+      cleanBtn.addEventListener('click', function () {
+        var before = studentsOf(id).length;
+        var cleaned = cleanStudentList(studentsOf(id));
+        saveStudents(id, cleaned);
+        render();
+        var diff = before - cleaned.length;
+        showNotice(diff > 0 ? ('✓ Purged ' + diff + ' junk/duplicate student entries.') : '✓ Roster is clean. No junk entries found.');
+      });
+    }
+
+    var resetBtn = $('#resetRosterBtn');
+    if (resetBtn) {
+      resetBtn.addEventListener('click', function () {
+        var defaultList = (DEFAULT_STUDENTS[id] || DEFAULT_STUDENTS['7b']).map(function (s) { return Object.assign({}, s); });
+        saveStudents(id, defaultList);
+        render();
+        showNotice('✓ Restored ' + cls.name + ' to clean official roster (' + defaultList.length + ' students).');
+      });
+    }
+
+    var clearBtn = $('#clearAllBtn');
+    if (clearBtn) {
+      clearBtn.addEventListener('click', function () {
+        if (confirm('Clear all students from ' + cls.name + ' roster?')) {
+          saveStudents(id, []);
+          render();
+          showNotice('Roster cleared.');
+        }
+      });
     }
 
     $('#addStudent').addEventListener('submit', function (e) {
       e.preventDefault();
       var name = $('#nn').value.trim(); if (!name) { $('#nn').focus(); return; }
+      if (isJunkStudent({ name: name })) {
+        alert('Please enter a valid student name.');
+        $('#nn').focus();
+        return;
+      }
       var list = studentsOf(id);
       var roll = $('#nr').value.trim() || String(list.length + 1).padStart(2, '0');
-      list.push({ roll: roll, name: name, email: '' }); saveStudents(id, list);
-      $('#nr').value = ''; $('#nn').value = ''; $('#nn').focus(); render();
+      list.push({ roll: roll, name: name, email: '' });
+      saveStudents(id, list);
+      $('#nr').value = ''; $('#nn').value = ''; $('#nn').focus();
+      showNotice('✓ Added ' + name + ' (Roll ' + roll + ')');
+      render();
     });
 
     function pickCol(headers, re) { for (var i = 0; i < headers.length; i++) if (re.test(headers[i])) return i; return -1; }
@@ -259,6 +369,7 @@
         var name = String(r[iName] || '').trim();
         var email = iEmail >= 0 ? String(r[iEmail] || '').trim() : '';
         if (!name) { issues.push('Row ' + (n + 2) + ': name is empty'); return; }
+        if (isJunkStudent({ name: name, roll: roll })) { issues.push('Row ' + (n + 2) + ': junk / placeholder name skipped'); return; }
         if (roll && seen[roll]) { issues.push('Row ' + (n + 2) + ': roll ' + roll + ' appears twice'); return; }
         seen[roll] = true; pending.push({ roll: roll, name: name, email: email });
       });
@@ -388,6 +499,14 @@
       store.set('assessment', { title: $('#at').value, questions: qs });
       // BACKEND: upload files + start grading job here.
     });
+    var ac = $('#ac');
+    if (ac) {
+      ac.innerHTML = classes().map(function (c) {
+        var stu = studentsOf(c.id);
+        var n = stu ? stu.length : (DEFAULT_COUNTS[c.id] || 0);
+        return '<option value="' + esc(c.id) + '">' + esc(c.name) + ' ' + esc(c.subject) + ' · ' + n + ' students</option>';
+      }).join('');
+    }
     renderQs(); renderFiles();
   }
 
@@ -402,7 +521,6 @@
       { id: 'u2', scrawl: '(name torn off)', hint: 'No name on page 1', guess: '', marks: ['v', 'v', 'v', 'x', 'v'] }
     ];
     var roster = ['Naina Patel', 'Rohan Das', 'Sara Khan', 'Vivaan Joshi'];
-    var extraMarked = 14;
 
     function render() {
       $('#register').innerHTML = rows.map(function (r, ri) {
@@ -414,8 +532,11 @@
       }).join('');
       var sum = rows.reduce(function (t, r) { return t + r.slice(1).filter(function (m) { return m === 'v'; }).length; }, 0);
       $('#avg').textContent = (sum / rows.length).toFixed(1);
-      $('#markedCount').textContent = rows.length + extraMarked;
-      $('#missing').textContent = Math.max(0, 28 - rows.length - extraMarked - unnamed.length);
+      var stu = studentsOf('7b');
+      var totalClass = stu.length || rows.length;
+      if ($('#totalClassCount')) $('#totalClassCount').textContent = totalClass;
+      $('#markedCount').textContent = Math.min(rows.length, totalClass);
+      $('#missing').textContent = Math.max(0, totalClass - rows.length);
       $('#unnamedBox').hidden = !unnamed.length;
       $('#unnamedCount').textContent = unnamed.length;
       $('#unnamed').innerHTML = unnamed.map(function (u) {

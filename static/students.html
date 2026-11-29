@@ -33,7 +33,19 @@
 
     <div class="row gap-24 start">
       <section class="card grow" aria-label="Roster">
-        <div class="roster-row head"><span>Roll</span><span>Name</span><span>Parent email (optional)</span></div>
+        <div class="card-head" style="background:#FAF8F2">
+          <div class="row gap-8 center">
+            <span class="label" style="font-weight:600">Class Roster</span>
+            <span class="tag tiny" id="rosterBadge" style="padding:2px 8px;font-size:11px">Live</span>
+          </div>
+          <div class="row gap-8 center">
+            <button type="button" id="cleanJunkBtn" class="btn small btn-link" style="color:var(--ink);font-size:13px;text-decoration:underline" title="Purge junk, test, or duplicate rows">🧹 Clean junk</button>
+            <button type="button" id="resetRosterBtn" class="btn small btn-link" style="color:var(--ink);font-size:13px;text-decoration:underline" title="Reset to official 7B roster">↺ Reset 7B</button>
+            <button type="button" id="clearAllBtn" class="btn small btn-link" style="color:var(--red);font-size:13px;text-decoration:underline" title="Clear all students">✕ Clear all</button>
+          </div>
+        </div>
+        <div id="rosterNotice" class="small" style="padding:10px 16px;background:#EBF3ED;color:#24532F;border-bottom:1px solid #D1E5D5" hidden></div>
+        <div class="roster-row head"><span>Roll</span><span>Name</span><span>Parent email (optional)</span><span style="text-align:right">Action</span></div>
         <div id="roster"></div>
         <form id="addStudent" class="roster-add">
           <label for="nr" class="sr-only">Roll number</label><input id="nr" class="input" type="text" placeholder="Roll">
