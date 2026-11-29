@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkGrade — Classes</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body data-page="classes">
+<header class="app-header">
+  <div class="wrap">
+    <a href="classes.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
+    <nav class="nav" aria-label="App">
+      <a href="classes.html" aria-current="page">Classes</a>
+      <a href="assessment.html">Assessments</a>
+      <a href="reports.html">Reports</a>
+    </nav>
+    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">RS</button>
+  </div>
+</header>
+<main class="page">
+  <div class="wrap stack gap-28">
+    <div class="row between end gap-16">
+      <h1 class="h1">Your mark books.</h1>
+      <button type="button" id="openForm" class="btn btn-red">＋ Create a class</button>
+    </div>
+
+    <section id="classForm" class="card card-red card-pad stack gap-16" aria-label="Create a class" hidden>
+      <span class="serif" style="font-size:28px">New class</span>
+      <form id="createClass" class="stack gap-16">
+        <div class="grid-fields">
+          <div class="field"><label for="cn">Class name</label><input id="cn" class="input" type="text" placeholder="e.g. 7C" required></div>
+          <div class="field"><label for="cs">Subject</label><select id="cs" class="input"><option>Math</option><option>Science</option><option>English</option><option>Hindi</option><option>Marathi</option><option>Social Studies</option></select></div>
+          <div class="field"><label for="cg">Grade</label><select id="cg" class="input"><option>Grade 5</option><option>Grade 6</option><option selected>Grade 7</option><option>Grade 8</option><option>Grade 9</option><option>Grade 10</option></select></div>
+          <div class="field"><label for="cy">Academic year</label><input id="cy" class="input" type="text" value="2026–27"></div>
+        </div>
+        <div class="row gap-12 center">
+          <button type="submit" class="btn btn-navy">Create class</button>
+          <button type="button" id="closeForm" class="btn btn-link">Cancel</button>
+          <span class="small muted">Next you'll add students — one by one or from a CSV / Excel file.</span>
+        </div>
+      </form>
+    </section>
+
+    <section id="classGrid" class="class-grid" aria-label="Classes"></section>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="width:14px;height:20px"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
+  </div>
+</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>

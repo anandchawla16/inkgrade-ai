@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkGrade — Results</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body data-page="results">
+<header class="app-header">
+  <div class="wrap">
+    <a href="classes.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
+    <nav class="nav" aria-label="App">
+      <a href="classes.html">Classes</a>
+      <a href="assessment.html" aria-current="page">Assessments</a>
+      <a href="reports.html">Reports</a>
+    </nav>
+    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">RS</button>
+  </div>
+</header>
+<main class="page">
+  <div class="wrap stack gap-24">
+    <div class="row between end gap-16">
+      <div class="stack gap-6">
+        <span class="small muted">7B Math · given 27 Nov</span>
+        <h1 class="h1">Fractions Quiz <span class="italic muted" style="font-size:.58em">· <span id="markedCount"></span> of 28 marked</span></h1>
+      </div>
+      <div class="row gap-10">
+        <button type="button" id="exportCsv" class="btn">Export CSV</button>
+        <a href="reports.html" class="btn btn-navy">See the gap report →</a>
+      </div>
+    </div>
+
+    <section id="unnamedBox" class="card card-red card-pad stack gap-14" aria-label="Sheets without a name">
+      <span style="font-weight:600"><span id="unnamedCount"></span> sheet(s) — we couldn't read the name. Who is this?</span>
+      <div id="unnamed" class="stack gap-14"></div>
+    </section>
+
+    <div class="row gap-24 start">
+      <section class="card grow table-wrap" aria-label="Mark register">
+        <table class="register">
+          <thead><tr><th>Student</th><th>Q1</th><th>Q2</th><th>Q3</th><th>Q4</th><th>Q5</th><th class="total">/5</th><th><span class="sr-only">Open sheet</span></th></tr></thead>
+          <tbody id="register"></tbody>
+        </table>
+        <div class="tiny muted" style="padding:10px 16px">✗ = wrong · ✓ = right · click a mark to change it</div>
+      </section>
+
+      <aside class="side stack gap-16" style="flex-basis:280px">
+        <div class="card-navy card-pad stack gap-8">
+          <span class="label" style="color:#C9CEE0">Class average</span>
+          <span class="serif" style="font-size:56px;line-height:1"><span id="avg"></span><span style="font-size:26px">/5</span></span>
+          <span class="small" style="color:#C9CEE0">Weakest: Q1 Adding unlike fractions</span>
+        </div>
+        <div class="card card-pad stack gap-8 small">
+          <span style="font-weight:600">Still to come</span>
+          <span><span id="missing"></span> students have no sheet yet</span>
+          <a href="assessment.html">Upload more sheets →</a>
+        </div>
+      </aside>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="width:14px;height:20px"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
+  </div>
+</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>

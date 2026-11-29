@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkGrade — Students</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body data-page="students">
+<header class="app-header">
+  <div class="wrap">
+    <a href="classes.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
+    <nav class="nav" aria-label="App">
+      <a href="classes.html" aria-current="page">Classes</a>
+      <a href="assessment.html">Assessments</a>
+      <a href="reports.html">Reports</a>
+    </nav>
+    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">RS</button>
+  </div>
+</header>
+<main class="page">
+  <div class="wrap stack gap-24">
+    <div class="row between end gap-16">
+      <div class="stack gap-6">
+        <a href="classes.html" class="small">← All classes</a>
+        <h1 class="h1"><span id="className">7B Math</span> <span class="italic muted" style="font-size:.6em">· <span id="studentCount">0</span> students</span></h1>
+      </div>
+      <a href="assessment.html" class="btn btn-navy">Next: add an assessment →</a>
+    </div>
+
+    <div class="row gap-24 start">
+      <section class="card grow" aria-label="Roster">
+        <div class="roster-row head"><span>Roll</span><span>Name</span><span>Parent email (optional)</span></div>
+        <div id="roster"></div>
+        <form id="addStudent" class="roster-add">
+          <label for="nr" class="sr-only">Roll number</label><input id="nr" class="input" type="text" placeholder="Roll">
+          <label for="nn" class="sr-only">Student name</label><input id="nn" class="input" type="text" placeholder="Student name, as written on sheets" required>
+          <button type="submit" class="btn btn-red">Add</button>
+        </form>
+      </section>
+
+      <aside class="side stack gap-16" aria-label="Bulk import">
+        <div class="card-navy card-pad stack gap-14">
+          <span class="serif" style="font-size:30px;line-height:1.1">Bulk import</span>
+          <span class="small soft" style="line-height:1.6">Upload your class list as CSV or Excel (.xls, .xlsx). We'll match the columns for you.</span>
+          <label class="drop" for="csv" id="csvDrop" style="min-height:110px">
+            <span style="font-weight:600">Drop CSV / XLS / XLSX</span><span class="tiny" style="color:#C9CEE0">or click to browse</span>
+            <input id="csv" type="file" accept=".csv,.xls,.xlsx" class="sr-only">
+          </label>
+          <div class="row between gap-8 small">
+            <a href="#" id="downloadTemplate">Download template</a>
+            <button type="button" id="sampleImport" class="btn btn-link" style="color:#F2A497">Preview with sample file</button>
+          </div>
+        </div>
+
+        <div id="importPreview" class="card card-pad stack gap-12 small" hidden>
+          <span style="font-weight:600" id="importFile">7B_class_list.xlsx · 30 rows</span>
+          <div class="stack gap-6" id="mapping"></div>
+          <div class="stack gap-6 issue" id="issues" style="border-top:1px solid #E4DDCB;padding-top:10px"></div>
+          <button type="button" id="doImport" class="btn btn-red"></button>
+        </div>
+        <div id="importDone" class="ok-note" hidden></div>
+      </aside>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="width:14px;height:20px"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
+  </div>
+</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>

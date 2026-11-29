@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkGrade — New assessment</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css">
+</head>
+<body data-page="assessment">
+<header class="app-header">
+  <div class="wrap">
+    <a href="classes.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
+    <nav class="nav" aria-label="App">
+      <a href="classes.html">Classes</a>
+      <a href="assessment.html" aria-current="page">Assessments</a>
+      <a href="reports.html">Reports</a>
+    </nav>
+    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">RS</button>
+  </div>
+</header>
+<main class="page">
+  <div class="wrap stack gap-24">
+    <h1 class="h1">New assessment</h1>
+    <div class="row gap-24 start">
+      <section class="grow stack gap-20" aria-label="Details and questions">
+        <div class="card card-pad grid-fields">
+          <div class="field"><label for="at">Title</label><input id="at" class="input" type="text" value="Fractions Quiz"></div>
+          <div class="field"><label for="ac">Class</label><select id="ac" class="input"><option>7B Math · 28</option><option>7A Math · 32</option><option>6A Hindi · 31</option></select></div>
+          <div class="field"><label for="ad">Date given</label><input id="ad" class="input" type="date" value="2026-11-27"></div>
+        </div>
+
+        <div class="card">
+          <div class="card-head"><span style="font-weight:600">Questions &amp; topics</span><span class="tiny muted">Topics power the gap report</span></div>
+          <div class="q-row head"><span>Q</span><span>Marks</span><span>Topic</span></div>
+          <div id="questions"></div>
+          <div class="row gap-12 center" style="padding:12px 18px">
+            <button type="button" id="addQ" class="btn">＋ Add question</button>
+            <span class="small muted">or let InkGrade read them from the question paper →</span>
+          </div>
+        </div>
+      </section>
+
+      <aside class="side stack gap-16" aria-label="Upload" style="flex-basis:360px">
+        <div class="card card-pad stack gap-10">
+          <span style="font-weight:600">Question paper / answer key <span class="muted" style="font-weight:400">(optional)</span></span>
+          <label class="drop small" for="key"><span id="keyName">✓ fractions_key.pdf — replace</span><input id="key" type="file" accept=".pdf,image/*" class="sr-only"></label>
+        </div>
+
+        <div class="card-navy card-pad stack gap-14">
+          <span class="serif" style="font-size:30px;line-height:1.1">Students' sheets</span>
+          <label class="drop" for="sheets" id="sheetDrop" style="min-height:140px">
+            <span style="font-weight:600;font-size:16px">Drop PDF, JPG or PNG</span>
+            <span class="tiny" style="color:#C9CEE0">One big scanned PDF or many photos — both fine</span>
+            <input id="sheets" type="file" multiple accept=".pdf,.jpg,.jpeg,.png" class="sr-only">
+          </label>
+          <div id="fileList" class="stack gap-6"></div>
+          <span class="tiny" style="color:#C9CEE0;line-height:1.6">Student names are read from each sheet. Any we can't read, you'll confirm on the next screen.</span>
+          <a href="results.html" id="markBtn" class="btn btn-red btn-lg">Mark pages →</a>
+        </div>
+      </aside>
+    </div>
+  </div>
+</main>
+<footer class="site-footer">
+  <div class="wrap">
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="width:14px;height:20px"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
+  </div>
+</footer>
+<script src="assets/app.js"></script>
+</body>
+</html>
