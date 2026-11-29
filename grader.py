@@ -320,33 +320,19 @@ def analyze_worksheet(image_path: str, api_key: str = None) -> dict:
         preferred_models = [
             "gemini-2.0-flash",
             "gemini-1.5-flash",
-            "gemini-2.0-flash-lite",
-            "gemini-1.5-pro"
+            "gemini-2.0-flash-lite"
         ]
 
         active_models = []
         if os.environ.get("GEMINI_MODEL"):
             active_models.append(os.environ.get("GEMINI_MODEL"))
 
-        # Dynamically discover active models permitted by the user's API key
-        try:
-            available = [
-                m.name.replace("models/", "") 
-                for m in client.models.list() 
-                if any(kw in getattr(m, 'supported_generation_methods', []) or kw in getattr(m, 'supported_actions', []) for kw in ['generateContent', 'generate_content'])
-            ]
-            for pm in preferred_models:
-                if pm in available and pm not in active_models:
-                    active_models.append(pm)
-            for m in available:
-                if ("flash" in m or "pro" in m) and m not in active_models:
-                    active_models.append(m)
-        except Exception as e:
-            print(f"Dynamic model listing skipped ({e}). Using standard production models.", flush=True)
-
         for pm in preferred_models:
             if pm not in active_models:
                 active_models.append(pm)
+
+        # Cap active models to at most 3 to prevent slow multi-minute retry cascades
+        active_models = active_models[:3]
 
         import concurrent.futures
 
@@ -354,7 +340,7 @@ def analyze_worksheet(image_path: str, api_key: str = None) -> dict:
         for model in active_models:
             executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             try:
-                print(f"Calling Gemini API with model: {model} (timeout=18s)...", flush=True)
+                print(f"Calling Gemini API with model: {model} (timeout=10s)...", flush=True)
                 
                 def _invoke_api():
                     return client.models.generate_content(
@@ -400,7 +386,7 @@ def analyze_worksheet(image_path: str, api_key: str = None) -> dict:
 
                 start_call = time.time()
                 future = executor.submit(_invoke_api)
-                response = future.result(timeout=18.0)
+                response = future.result(timeout=10.0)
                 call_latency = round(time.time() - start_call, 2)
                 executor.shutdown(wait=False, cancel_futures=True)
 

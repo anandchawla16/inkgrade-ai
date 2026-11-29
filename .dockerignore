@@ -9,3 +9,7 @@ venv
 .env
 uploads/*
 !uploads/.gitkeep
+design_preview*.html
+run.bat
+*.log
+
