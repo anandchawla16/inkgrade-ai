@@ -623,13 +623,12 @@ function playQuestionAudio(ann, qNum, triggerBtn = null) {
     exp = ann.spoken_explanation_mr;
   }
 
-  // Show active audio playback banner
-  const audioBannerEl = document.getElementById("audio-playback-banner");
+  // Update audio control bar
+  const audioControlBarEl = document.getElementById("audio-control-bar");
   const audioBannerTitleEl = document.getElementById("audio-banner-title");
-  if (audioBannerEl && audioBannerTitleEl) {
-    audioBannerEl.style.display = "flex";
-    audioBannerTitleEl.textContent = `🔊 Explaining Question ${qNum}...`;
-  }
+  if (audioControlBarEl) audioControlBarEl.classList.add("playing");
+  if (audioBannerTitleEl) audioBannerTitleEl.textContent = `🔊 Explaining Question ${qNum}...`;
+  if (btnStopVoiceEl) btnStopVoiceEl.disabled = false;
 
   document.querySelectorAll(".btn-listen-q").forEach(b => b.classList.remove("playing"));
   if (triggerBtn) triggerBtn.classList.add("playing");
@@ -1231,8 +1230,11 @@ function resetVoiceUI() {
   if (voiceBtnIconEl) voiceBtnIconEl.textContent = "▶";
   if (voiceBtnTextEl) voiceBtnTextEl.textContent = "Listen to Teacher Feedback";
 
-  const audioBannerEl = document.getElementById("audio-playback-banner");
-  if (audioBannerEl) audioBannerEl.style.display = "none";
+  const audioControlBarEl = document.getElementById("audio-control-bar");
+  if (audioControlBarEl) audioControlBarEl.classList.remove("playing");
+  const audioBannerTitleEl = document.getElementById("audio-banner-title");
+  if (audioBannerTitleEl) audioBannerTitleEl.textContent = "Click 🔊 Listen on any question";
+
   document.querySelectorAll(".btn-listen-q").forEach(b => b.classList.remove("playing"));
 }
 
