@@ -804,10 +804,10 @@ function renderGradedWorksheet(data) {
   }
 
   // Enable Voice & Inputs
-  btnPlayVoiceEl.disabled = false;
-  talkBackInputEl.disabled = false;
-  btnMicEl.disabled = false;
-  btnSendQuestionEl.disabled = false;
+  if (btnPlayVoiceEl) btnPlayVoiceEl.disabled = false;
+  if (talkBackInputEl) talkBackInputEl.disabled = false;
+  if (btnMicEl) btnMicEl.disabled = false;
+  if (btnSendQuestionEl) btnSendQuestionEl.disabled = false;
 
   // Show Delete Active Sheet Button in Stage Toolbar
   const btnDeleteActive = document.getElementById("btn-delete-active-sheet");
@@ -1043,13 +1043,13 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
   const voiceId = targetVoice || currentSelectedVoiceId || "en-male";
 
   // Visual state: Indicate speaking & animate waveform
-  pulseIndicatorEl.classList.add("active");
-  waveformBoxEl.classList.add("playing");
-  voiceStatusEl.textContent = "Speaking...";
-  btnStopVoiceEl.disabled = false;
-  btnPlayVoiceEl.disabled = true;
-  voiceBtnIconEl.textContent = "🔊";
-  voiceBtnTextEl.textContent = "Teacher Explaining...";
+  if (pulseIndicatorEl) pulseIndicatorEl.classList.add("active");
+  if (waveformBoxEl) waveformBoxEl.classList.add("playing");
+  if (voiceStatusEl) voiceStatusEl.textContent = "Speaking...";
+  if (btnStopVoiceEl) btnStopVoiceEl.disabled = false;
+  if (btnPlayVoiceEl) btnPlayVoiceEl.disabled = true;
+  if (voiceBtnIconEl) voiceBtnIconEl.textContent = "🔊";
+  if (voiceBtnTextEl) voiceBtnTextEl.textContent = "Teacher Explaining...";
 
   // Check for pre-cached static MP3 (lightning fast, zero network lag, zero tunnel drops)
   let staticUrl = directAudioUrl;
@@ -1068,13 +1068,13 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
     }
     currentAudioElement = new Audio(staticUrl);
     currentAudioElement.onplay = () => {
-      voiceStatusEl.textContent = "Speaking...";
-      waveformBoxEl.classList.add("playing");
-      pulseIndicatorEl.classList.add("active");
-      btnStopVoiceEl.disabled = false;
-      btnPlayVoiceEl.disabled = true;
-      voiceBtnIconEl.textContent = "🔊";
-      voiceBtnTextEl.textContent = "Teacher Explaining...";
+      if (voiceStatusEl) voiceStatusEl.textContent = "Speaking...";
+      if (waveformBoxEl) waveformBoxEl.classList.add("playing");
+      if (pulseIndicatorEl) pulseIndicatorEl.classList.add("active");
+      if (btnStopVoiceEl) btnStopVoiceEl.disabled = false;
+      if (btnPlayVoiceEl) btnPlayVoiceEl.disabled = true;
+      if (voiceBtnIconEl) voiceBtnIconEl.textContent = "🔊";
+      if (voiceBtnTextEl) voiceBtnTextEl.textContent = "Teacher Explaining...";
     };
     currentAudioElement.onended = () => resetVoiceUI();
     currentAudioElement.onerror = () => resetVoiceUI();
@@ -1084,12 +1084,14 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
       return;
     } catch (playErr) {
       console.warn("Static audio play() blocked by browser autoplay policy:", playErr);
-      voiceStatusEl.textContent = "Click Play 🔊";
-      pulseIndicatorEl.classList.remove("active");
-      waveformBoxEl.classList.remove("playing");
-      btnPlayVoiceEl.style.display = "inline-flex";
-      btnStopVoiceEl.style.display = "none";
-      btnPlayVoiceEl.classList.add("pulse-attention");
+      if (voiceStatusEl) voiceStatusEl.textContent = "Click Play 🔊";
+      if (pulseIndicatorEl) pulseIndicatorEl.classList.remove("active");
+      if (waveformBoxEl) waveformBoxEl.classList.remove("playing");
+      if (btnPlayVoiceEl) {
+        btnPlayVoiceEl.style.display = "inline-flex";
+        btnPlayVoiceEl.classList.add("pulse-attention");
+      }
+      if (btnStopVoiceEl) btnStopVoiceEl.style.display = "none";
       return;
     }
   }
@@ -1120,13 +1122,13 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
         currentAudioElement = new Audio(blobUrl);
 
         currentAudioElement.onplay = () => {
-          voiceStatusEl.textContent = "Speaking...";
-          waveformBoxEl.classList.add("playing");
-          pulseIndicatorEl.classList.add("active");
-          btnStopVoiceEl.disabled = false;
-          btnPlayVoiceEl.disabled = true;
-          voiceBtnIconEl.textContent = "🔊";
-          voiceBtnTextEl.textContent = "Teacher Explaining...";
+          if (voiceStatusEl) voiceStatusEl.textContent = "Speaking...";
+          if (waveformBoxEl) waveformBoxEl.classList.add("playing");
+          if (pulseIndicatorEl) pulseIndicatorEl.classList.add("active");
+          if (btnStopVoiceEl) btnStopVoiceEl.disabled = false;
+          if (btnPlayVoiceEl) btnPlayVoiceEl.disabled = true;
+          if (voiceBtnIconEl) voiceBtnIconEl.textContent = "🔊";
+          if (voiceBtnTextEl) voiceBtnTextEl.textContent = "Teacher Explaining...";
         };
 
         currentAudioElement.onended = () => {
@@ -1146,12 +1148,14 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
         } catch (playErr) {
           console.warn("Audio play() blocked by browser autoplay policy:", playErr);
           // Browser requires user interaction: show clear prompt!
-          voiceStatusEl.textContent = "Click Play 🔊";
-          pulseIndicatorEl.classList.remove("active");
-          waveformBoxEl.classList.remove("playing");
-          btnPlayVoiceEl.style.display = "inline-flex";
-          btnStopVoiceEl.style.display = "none";
-          btnPlayVoiceEl.classList.add("pulse-attention");
+          if (voiceStatusEl) voiceStatusEl.textContent = "Click Play 🔊";
+          if (pulseIndicatorEl) pulseIndicatorEl.classList.remove("active");
+          if (waveformBoxEl) waveformBoxEl.classList.remove("playing");
+          if (btnPlayVoiceEl) {
+            btnPlayVoiceEl.style.display = "inline-flex";
+            btnPlayVoiceEl.classList.add("pulse-attention");
+          }
+          if (btnStopVoiceEl) btnStopVoiceEl.style.display = "none";
           return;
         }
       }
@@ -1179,9 +1183,9 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
   }
 
   currentSpeechUtterance.onstart = () => {
-    voiceStatusEl.textContent = "Speaking...";
-    waveformBoxEl.classList.add("playing");
-    pulseIndicatorEl.classList.add("active");
+    if (voiceStatusEl) voiceStatusEl.textContent = "Speaking...";
+    if (waveformBoxEl) waveformBoxEl.classList.add("playing");
+    if (pulseIndicatorEl) pulseIndicatorEl.classList.add("active");
   };
 
   currentSpeechUtterance.onend = () => resetVoiceUI();
@@ -1216,14 +1220,16 @@ function stopVoice() {
 }
 
 function resetVoiceUI() {
-  voiceStatusEl.textContent = "Ready";
-  pulseIndicatorEl.classList.remove("active");
-  waveformBoxEl.classList.remove("playing");
-  btnStopVoiceEl.disabled = true;
-  btnPlayVoiceEl.disabled = false;
-  voiceBtnIconEl.textContent = "▶";
-  voiceBtnTextEl.textContent = "Listen to Teacher Feedback";
-  btnPlayVoiceEl.classList.remove("pulse-attention");
+  if (voiceStatusEl) voiceStatusEl.textContent = "Ready";
+  if (pulseIndicatorEl) pulseIndicatorEl.classList.remove("active");
+  if (waveformBoxEl) waveformBoxEl.classList.remove("playing");
+  if (btnStopVoiceEl) btnStopVoiceEl.disabled = true;
+  if (btnPlayVoiceEl) {
+    btnPlayVoiceEl.disabled = false;
+    btnPlayVoiceEl.classList.remove("pulse-attention");
+  }
+  if (voiceBtnIconEl) voiceBtnIconEl.textContent = "▶";
+  if (voiceBtnTextEl) voiceBtnTextEl.textContent = "Listen to Teacher Feedback";
 
   const audioBannerEl = document.getElementById("audio-playback-banner");
   if (audioBannerEl) audioBannerEl.style.display = "none";
