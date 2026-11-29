@@ -668,26 +668,31 @@ def analyze_worksheet(
         contents.append(pil_image)
         contents.append(prompt)
 
+        # Known deprecated models no longer available to new users
+        DEPRECATED_MODELS = {"gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite"}
+
         # Multi-tier candidate matrix: (model_name, api_version)
-        # Prioritizes fast Gemini 2.5 Flash across v1beta and v1, then flash-latest / lite
+        # Prioritizes verified active production models: gemini-flash-latest and gemini-3.5 series
         model_candidates = [
+            ("gemini-flash-latest", "v1beta"),
+            ("gemini-3.5-flash", "v1beta"),
+            ("gemini-3.5-flash", "v1"),
+            ("gemini-flash-lite-latest", "v1beta"),
+            ("gemini-3.5-flash-lite", "v1beta"),
             ("gemini-2.5-flash", "v1beta"),
             ("gemini-2.5-flash", "v1"),
-            ("gemini-flash-latest", "v1beta"),
-            ("gemini-2.5-flash-lite", "v1beta"),
-            ("gemini-2.5-flash-lite", "v1"),
-            ("gemini-2.0-flash", "v1beta"),
-            ("gemini-2.0-flash", "v1"),
         ]
 
         active_candidates = []
         if os.environ.get("GEMINI_MODEL"):
             env_m = os.environ.get("GEMINI_MODEL")
+            if env_m in DEPRECATED_MODELS:
+                env_m = "gemini-flash-latest"
             active_candidates.append((env_m, "v1beta"))
             active_candidates.append((env_m, "v1"))
 
         for cand in model_candidates:
-            if cand not in active_candidates:
+            if cand not in active_candidates and cand[0] not in DEPRECATED_MODELS:
                 active_candidates.append(cand)
 
         # Cap candidates to at most 4 attempts to avoid long latency cascades

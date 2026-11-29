@@ -72,9 +72,12 @@ class QuestionRequest(BaseModel):
 def get_app_config():
     """Returns server configuration state without leaking raw secret keys"""
     has_key = bool(os.environ.get("GEMINI_API_KEY"))
+    model = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
+    if model in {"gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite"}:
+        model = "gemini-flash-latest"
     return {
         "has_server_key": has_key,
-        "model": os.environ.get("GEMINI_MODEL", "gemini-2.5-flash")
+        "model": model
     }
 
 @app.get("/api/diagnose")
@@ -97,9 +100,9 @@ def diagnose_gemini(request: Request, key: Optional[str] = None):
                 client = genai.Client(api_key=effective_key, http_options=http_opts)
                 models = [m.name for m in client.models.list()]
                 
-                # Test active generation with fastest flash models (gemini-2.5-flash / flash-latest)
+                # Test active generation with verified latest flash models
                 test_gen = None
-                for test_m in ["gemini-2.5-flash", "gemini-flash-latest", "gemini-2.5-flash-lite", "gemini-2.0-flash"]:
+                for test_m in ["gemini-flash-latest", "gemini-3.5-flash", "gemini-flash-lite-latest", "gemini-3.5-flash-lite"]:
                     try:
                         resp = client.models.generate_content(model=test_m, contents="Say OK")
                         test_gen = f"Success with {test_m}: {resp.text.strip()[:30]}"
