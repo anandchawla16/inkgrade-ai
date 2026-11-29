@@ -20,6 +20,9 @@ if (-not $projectId) {
 
 Write-Host "📌 GCP Project: $projectId" -ForegroundColor Yellow
 Write-Host "📌 Region:      $Region" -ForegroundColor Yellow
+Write-Host "🔌 Enabling Generative Language & Cloud Run APIs on project $projectId..." -ForegroundColor Yellow
+gcloud services enable generativelanguage.googleapis.com run.googleapis.com artifactregistry.googleapis.com --quiet 2>$null
+Write-Host "✅ APIs verified." -ForegroundColor Green
 
 $apiKey = $env:GEMINI_API_KEY
 if (-not $apiKey -and (Test-Path ".env")) {

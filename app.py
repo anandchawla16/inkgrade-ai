@@ -6,7 +6,7 @@ import requests
 import urllib.parse
 import base64
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -75,6 +75,57 @@ def get_app_config():
     return {
         "has_server_key": has_key,
         "model": os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+    }
+
+@app.get("/api/diagnose")
+def diagnose_gemini(request: Request, key: Optional[str] = None):
+    """Diagnostic tool to inspect Gemini API key connectivity and model availability"""
+    effective_key = key or request.headers.get("x-gemini-api-key") or os.environ.get("GEMINI_API_KEY")
+    if not effective_key:
+        return {"status": "error", "message": "No GEMINI_API_KEY set on server or provided in request."}
+    
+    masked = f"{effective_key[:6]}...{effective_key[-4:]}" if len(effective_key) > 10 else "***"
+    results = {}
+    
+    try:
+        from google import genai
+        from google.genai import types
+        
+        for ver in ["v1beta", "v1"]:
+            try:
+                http_opts = types.HttpOptions(timeout=10000, api_version=ver)
+                client = genai.Client(api_key=effective_key, http_options=http_opts)
+                models = [m.name for m in client.models.list()]
+                
+                # Test active generation with fastest flash models
+                test_gen = None
+                for test_m in ["gemini-2.0-flash", "gemini-1.5-flash"]:
+                    try:
+                        resp = client.models.generate_content(model=test_m, contents="Say OK")
+                        test_gen = f"Success with {test_m}: {resp.text.strip()[:30]}"
+                        break
+                    except Exception as gen_e:
+                        test_gen = f"Failed {test_m}: {str(gen_e)[:100]}"
+
+                results[ver] = {
+                    "status": "ok",
+                    "models_count": len(models),
+                    "test_generation": test_gen,
+                    "sample_models": models[:12]
+                }
+            except Exception as e:
+                results[ver] = {
+                    "status": "error",
+                    "error_type": type(e).__name__,
+                    "error_message": str(e)
+                }
+    except Exception as outer_e:
+        return {"status": "error", "message": str(outer_e)}
+        
+    return {
+        "status": "diagnosed",
+        "masked_key": masked,
+        "results": results
     }
 
 @app.get("/api/samples")
@@ -310,18 +361,20 @@ async def grade_worksheet(
             res["total_pages"] = 1
             return res
 
-        if "503" in err_str or "UNAVAILABLE" in err_str:
+        if "generativelanguage.googleapis.com" in err_str or "has not been used in project" in err_str or "is disabled" in err_str:
+            detail = "Google Generative Language API is disabled on your GCP project. Run: 'gcloud services enable generativelanguage.googleapis.com' in Cloud Shell, or enable it in Google Cloud Console."
+        elif "503" in err_str or "UNAVAILABLE" in err_str:
             detail = "Google AI Servers are experiencing high demand. Please retry in a few moments."
-        elif "404" in err_str:
-            detail = "The AI vision model is not enabled on this Gemini API key tier. In Google AI Studio, ensure Gemini 2.0 Flash or 1.5 Flash is enabled, or click 'Use Ground-Truth' to continue."
         elif "429" in err_str or "RESOURCE_EXHAUSTED" in err_str:
             detail = "Gemini API rate limit reached (15 requests/min on free tier). Please wait 30 seconds."
-        elif "API_KEY_INVALID" in err_str or "API key not valid" in err_str or "400" in err_str:
+        elif "API_KEY_INVALID" in err_str or "API key not valid" in err_str:
             detail = "Invalid Gemini API Key. Please verify or re-enter your key in the top-right settings."
         elif "timeout" in err_str.lower():
-            detail = "AI vision request timed out. Click Retry or Use Ground-Truth."
+            detail = "AI vision request timed out. Click Retry."
+        elif "404" in err_str or "NOT_FOUND" in err_str:
+            detail = f"Gemini Model/API Version not found: {err_str[:250]}. Ensure Gemini 2.0 Flash or 1.5 Flash is enabled for this key."
         else:
-            detail = f"AI Vision Error: {err_str[:250]}"
+            detail = f"AI Vision Error: {err_str[:350]}"
         raise HTTPException(status_code=500, detail=detail)
 
 def get_paper_grounded_reply(query: str, context: dict, lang: str = "en", chat_hist: list = None) -> str:

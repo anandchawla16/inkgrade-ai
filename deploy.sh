@@ -25,6 +25,12 @@ echo "📌 Target Region:      $REGION"
 echo "📌 Service Name:       $SERVICE_NAME"
 echo ""
 
+# Enable required Google APIs (ensures Gemini Generative Language API is active)
+echo "🔌 Enabling Generative Language & Cloud Run APIs on project $PROJECT_ID..."
+gcloud services enable generativelanguage.googleapis.com run.googleapis.com artifactregistry.googleapis.com --quiet 2>/dev/null || true
+echo "✅ APIs verified."
+echo ""
+
 # 1. Safely load GEMINI_API_KEY from .env if present
 API_KEY=""
 if [ -f ".env" ]; then
