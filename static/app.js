@@ -52,10 +52,13 @@ const inputApiKeyEl = document.getElementById("input-api-key");
 const btnSaveKeyEl = document.getElementById("btn-save-key");
 const btnClearKeyEl = document.getElementById("btn-clear-key");
 
+let serverHasApiKey = false;
+
 // Initialize
 document.addEventListener("DOMContentLoaded", () => {
   updateApiKeyDisplay();
   applyFeedbackStyle(currentFeedbackStyle);
+  checkServerConfig();
   loadSampleSheets();
   setupEventListeners();
   initSpeechRecognition();
@@ -72,9 +75,24 @@ function applyFeedbackStyle() {
   }
 }
 
+async function checkServerConfig() {
+  try {
+    const res = await fetch("/api/config");
+    if (res.ok) {
+      const data = await res.json();
+      serverHasApiKey = !!data.has_server_key;
+      updateApiKeyDisplay();
+    }
+  } catch (_) {}
+}
+
 function updateApiKeyDisplay() {
+  if (!apiKeyLabelEl) return;
   if (apiKey) {
     apiKeyLabelEl.textContent = `API Key: ${apiKey.slice(0, 4)}...${apiKey.slice(-4)}`;
+    apiKeyLabelEl.style.color = "#4ade80";
+  } else if (serverHasApiKey) {
+    apiKeyLabelEl.textContent = "API Key: Connected (Cloud/Env)";
     apiKeyLabelEl.style.color = "#4ade80";
   } else {
     apiKeyLabelEl.textContent = "API Key: Demo Mode";
@@ -615,7 +633,6 @@ function renderQuestionCards(annotations) {
 
 // Dedicated Question-wise Audio Player (Only on Click!)
 function playQuestionAudio(ann, qNum, triggerBtn = null) {
-  stopVoice();
   let exp = ann.spoken_explanation;
   if (currentSelectedLang === "hi" && ann.spoken_explanation_hi) {
     exp = ann.spoken_explanation_hi;
@@ -623,18 +640,12 @@ function playQuestionAudio(ann, qNum, triggerBtn = null) {
     exp = ann.spoken_explanation_mr;
   }
 
-  // Update audio control bar
-  const audioControlBarEl = document.getElementById("audio-control-bar");
-  const audioBannerTitleEl = document.getElementById("audio-banner-title");
-  if (audioControlBarEl) audioControlBarEl.classList.add("playing");
-  if (audioBannerTitleEl) audioBannerTitleEl.textContent = `🔊 Explaining Question ${qNum}...`;
-  if (btnStopVoiceEl) btnStopVoiceEl.disabled = false;
-
   document.querySelectorAll(".btn-listen-q").forEach(b => b.classList.remove("playing"));
   if (triggerBtn) triggerBtn.classList.add("playing");
 
+  const title = `🔊 Explaining Question ${qNum}...`;
   const directAudioUrl = `/audio/q${ann.question_number}_${currentSelectedVoiceId}.mp3`;
-  speakText(exp, currentSelectedLang, currentSelectedVoiceId, directAudioUrl);
+  speakText(exp, currentSelectedLang, currentSelectedVoiceId, directAudioUrl, title);
 }
 
 // Paper-Aware Teacher Chatbot Initialization
@@ -1034,7 +1045,7 @@ function base64ToBlobUrl(base64Data, mimeType = "audio/mp3") {
 }
 
 // Universal Voice Synthesis Engine (Server Native MP3 Streaming + Local Fallback)
-async function speakText(text, targetLang, targetVoice, directAudioUrl) {
+async function speakText(text, targetLang, targetVoice, directAudioUrl, customTitle = null) {
   stopVoice();
   if (!text && !directAudioUrl) return;
 
@@ -1049,6 +1060,13 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
   if (btnPlayVoiceEl) btnPlayVoiceEl.disabled = true;
   if (voiceBtnIconEl) voiceBtnIconEl.textContent = "🔊";
   if (voiceBtnTextEl) voiceBtnTextEl.textContent = "Teacher Explaining...";
+
+  const audioControlBarEl = document.getElementById("audio-control-bar");
+  const audioBannerTitleEl = document.getElementById("audio-banner-title");
+  if (audioControlBarEl) audioControlBarEl.classList.add("playing");
+  if (audioBannerTitleEl) {
+    audioBannerTitleEl.textContent = customTitle || "🔊 Teacher Explaining...";
+  }
 
   // Check for pre-cached static MP3 (lightning fast, zero network lag, zero tunnel drops)
   let staticUrl = directAudioUrl;
@@ -1074,6 +1092,10 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl) {
       if (btnPlayVoiceEl) btnPlayVoiceEl.disabled = true;
       if (voiceBtnIconEl) voiceBtnIconEl.textContent = "🔊";
       if (voiceBtnTextEl) voiceBtnTextEl.textContent = "Teacher Explaining...";
+      const bar = document.getElementById("audio-control-bar");
+      const title = document.getElementById("audio-banner-title");
+      if (bar) bar.classList.add("playing");
+      if (title && customTitle) title.textContent = customTitle;
     };
     currentAudioElement.onended = () => resetVoiceUI();
     currentAudioElement.onerror = () => resetVoiceUI();
@@ -1314,7 +1336,7 @@ async function askTeacherFollowUp(questionText) {
         const readBtn = newMsg.querySelector(".btn-read-msg");
         if (readBtn) {
           readBtn.addEventListener("click", () => {
-            speakText(replyText, currentSelectedLang, currentSelectedVoiceId);
+            speakText(replyText, currentSelectedLang, currentSelectedVoiceId, null, "🔊 Reading Teacher Reply...");
           });
         }
       }

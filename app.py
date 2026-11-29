@@ -40,12 +40,42 @@ app.mount("/test_sheets", StaticFiles(directory=TEST_SHEETS_DIR), name="test_she
 app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
 app.mount("/audio", StaticFiles(directory=AUDIO_DIR), name="audio")
 
+def load_env_file(dotenv_path=None):
+    """Safely loads environment variables from .env if present without external dependencies"""
+    if dotenv_path is None:
+        dotenv_path = os.path.join(BASE_DIR, ".env")
+    if os.path.exists(dotenv_path):
+        try:
+            with open(dotenv_path, "r", encoding="utf-8") as f:
+                for line in f:
+                    line = line.strip()
+                    if line and not line.startswith("#") and "=" in line:
+                        k, v = line.split("=", 1)
+                        k = k.strip()
+                        v = v.strip().strip("'\"")
+                        if k and k not in os.environ:
+                            os.environ[k] = v
+            print("🔐 Loaded environment configuration safely from .env", flush=True)
+        except Exception as e:
+            print(f"Notice: .env file read exception: {e}", flush=True)
+
+load_env_file()
+
 class QuestionRequest(BaseModel):
     user_query: str
     worksheet_context: dict
     chat_history: Optional[List[dict]] = None
     api_key: Optional[str] = None
     language: Optional[str] = "en"
+
+@app.get("/api/config")
+def get_app_config():
+    """Returns server configuration state without leaking raw secret keys"""
+    has_key = bool(os.environ.get("GEMINI_API_KEY"))
+    return {
+        "has_server_key": has_key,
+        "model": os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
+    }
 
 @app.get("/api/samples")
 def get_sample_sheets():
