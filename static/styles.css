@@ -2420,3 +2420,164 @@ body {
   font-size: 10px;
   color: #94a3b8;
 }
+
+/* ==========================================================================
+   Question Paper / Marking Scheme Upload Zone Styles
+   ========================================================================== */
+
+.qp-upload-container {
+  margin-top: 10px;
+  background: #fbf9f5;
+  border: 1px dashed #d8cfbe;
+  border-radius: 8px;
+  padding: 8px 10px;
+  transition: all 0.2s ease;
+}
+
+.qp-upload-container:hover {
+  border-color: #b59b73;
+  background: #fdfbf7;
+}
+
+.qp-header-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 6px;
+}
+
+.qp-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.qp-icon {
+  font-size: 13px;
+}
+
+.qp-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: #475569;
+}
+
+.qp-opt-tag {
+  font-size: 9px;
+  color: #94a3b8;
+  font-weight: 600;
+  text-transform: uppercase;
+  background: #f1f5f9;
+  padding: 1px 4px;
+  border-radius: 4px;
+}
+
+.btn-qp-clear {
+  background: none;
+  border: none;
+  color: #dc2626;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 1px 5px;
+  border-radius: 4px;
+  transition: background 0.15s;
+}
+
+.btn-qp-clear:hover {
+  background: #fee2e2;
+}
+
+.qp-drop-zone {
+  background: #ffffff;
+  border: 1px solid #e2e8f0;
+  border-radius: 6px;
+  padding: 6px 8px;
+  transition: all 0.2s ease;
+}
+
+.qp-drop-zone.dragover {
+  border-color: #16a34a;
+  background: #f0fdf4;
+}
+
+.qp-idle-view {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.qp-subtext {
+  font-size: 10.5px;
+  color: #64748b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.btn-browse-qp {
+  font-size: 11px;
+  font-weight: 600;
+  color: #0f172a;
+  background: #f8fafc;
+  border: 1px solid #cbd5e1;
+  border-radius: 5px;
+  padding: 3px 8px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: all 0.15s ease;
+  flex-shrink: 0;
+}
+
+.btn-browse-qp:hover {
+  background: #e2e8f0;
+  border-color: #94a3b8;
+}
+
+.qp-attached-view {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+
+.qp-file-badge {
+  background: #ecfdf5;
+  color: #16a34a;
+  font-weight: 700;
+  font-size: 9.5px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  border: 1px solid #bbf7d0;
+  white-space: nowrap;
+}
+
+.qp-file-name {
+  font-weight: 600;
+  color: #1e293b;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 110px;
+}
+
+.qp-file-size {
+  color: #94a3b8;
+  font-size: 9.5px;
+  margin-left: auto;
+}
+
+.qp-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #0284c7;
+  background: #f0f9ff;
+  border: 1px solid #bae6fd;
+  padding: 2px 7px;
+  border-radius: 12px;
+  margin-left: 8px;
+}

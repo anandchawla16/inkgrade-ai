@@ -74,6 +74,30 @@
             </button>
           </div>
         </div>
+
+        <!-- 📑 Optional Question Paper / Marking Scheme Upload Zone -->
+        <div class="qp-upload-container" id="qp-upload-container">
+          <div class="qp-header-row">
+            <div class="qp-title-wrap">
+              <span class="qp-icon">📑</span>
+              <span class="qp-label">Question Paper / Rubric</span>
+              <span class="qp-opt-tag">Optional</span>
+            </div>
+            <button type="button" class="btn-qp-clear" id="btn-qp-clear" style="display: none;" title="Remove Question Paper">✕ Clear</button>
+          </div>
+          <div class="qp-drop-zone" id="qp-drop-zone">
+            <input type="file" id="qp-file-input" accept="image/*,application/pdf" style="display: none;">
+            <div class="qp-idle-view" id="qp-idle-view">
+              <span class="qp-subtext">Drop QP (PDF/Image) or</span>
+              <button type="button" class="btn-browse-qp" id="btn-browse-qp">📄 Attach QP</button>
+            </div>
+            <div class="qp-attached-view" id="qp-attached-view" style="display: none;">
+              <span class="qp-file-badge">📑 Attached</span>
+              <span class="qp-file-name" id="qp-file-name">question_paper.pdf</span>
+              <span class="qp-file-size" id="qp-file-size">120 KB</span>
+            </div>
+          </div>
+        </div>
       </div>
 
       <!-- 📁 STUDENT ASSIGNMENT BINDER (WITH DELETE OPTIONS) -->
@@ -168,6 +192,7 @@
             <span class="legend-item"><span class="legend-dot green"></span> Correct (✓)</span>
             <span class="legend-item"><span class="legend-dot red"></span> Error Annotated</span>
           </span>
+          <span class="qp-status-pill" id="qp-status-pill" style="display: none;" title="Grounded to Question Paper / Rubric">📑 QP Grounded</span>
           <!-- Live Telemetry Badge directly in the toolbar so it's always in view -->
           <div class="toolbar-telemetry-pill" id="toolbar-telemetry-pill" style="display: none;">
             <span class="tb-item">⚡ <strong id="tb-model">Gemini Flash</strong></span>

@@ -8,6 +8,7 @@ let currentSelectedVoiceId = "en-male";
 let currentFeedbackStyle = localStorage.getItem("FEEDBACK_STYLE_V3") || "script";
 let speechRecognition = null;
 let apiKey = localStorage.getItem("GEMINI_API_KEY") || "";
+let selectedQuestionPaperFile = null;
 
 // DOM Elements
 const sampleListEl = document.getElementById("sample-list");
@@ -245,6 +246,9 @@ function clearActiveWorksheet() {
 
   const tbTelemetryPill = document.getElementById("toolbar-telemetry-pill");
   if (tbTelemetryPill) tbTelemetryPill.style.display = "none";
+
+  const qpStatusPill = document.getElementById("qp-status-pill");
+  if (qpStatusPill) qpStatusPill.style.display = "none";
 
   document.querySelectorAll(".sample-card").forEach(c => c.classList.remove("active"));
 
@@ -493,6 +497,9 @@ async function gradeUploadedFiles(fileList, addToList = true) {
   files.forEach(f => formData.append("files", f));
   // Also pass primary file for backward compatibility
   formData.append("file", files[0]);
+  if (selectedQuestionPaperFile) {
+    formData.append("question_paper", selectedQuestionPaperFile);
+  }
   if (apiKey) formData.append("api_key", apiKey);
 
   const controller = new AbortController();
@@ -519,11 +526,7 @@ async function gradeUploadedFiles(fileList, addToList = true) {
     showError(
       msg,
       () => gradeUploadedFiles(fileList, false),
-      () => {
-        // Fallback to user photo ground truth if applicable
-        const sampleCard = document.querySelector(".sample-card[data-id='user_math_photo.jpg']");
-        if (sampleCard) sampleCard.click();
-      }
+      null // No fake fallback to user_math_photo.jpg for custom uploads!
     );
   } finally {
     showLoading(false);
@@ -684,6 +687,17 @@ function renderGradedWorksheet(data) {
   cardSubjectEl.textContent = data.subject || "Worksheet";
   cardScoreEl.textContent = data.overall_score || "";
   cardSummaryEl.textContent = data.summary || "";
+
+  // Question Paper Grounding Indicator
+  const qpStatusPill = document.getElementById("qp-status-pill");
+  if (qpStatusPill) {
+    if (data.has_question_paper) {
+      qpStatusPill.style.display = "inline-flex";
+      qpStatusPill.textContent = `📑 QP Grounded${data.question_paper_filename ? `: ${data.question_paper_filename}` : ''}`;
+    } else {
+      qpStatusPill.style.display = "none";
+    }
+  }
 
   // Populate Handwriting OCR Extraction Console in UI
   const ocrSectionEl = document.getElementById("ocr-section");
@@ -1557,6 +1571,89 @@ function setupEventListeners() {
       gradeUploadedFiles(e.dataTransfer.files);
     }
   });
+
+  // Question Paper / Marking Scheme Upload Controls
+  const qpFileEl = document.getElementById("qp-file-input");
+  const btnBrowseQp = document.getElementById("btn-browse-qp");
+  const btnQpClear = document.getElementById("btn-qp-clear");
+  const qpDropZoneEl = document.getElementById("qp-drop-zone");
+
+  function setQuestionPaper(file) {
+    if (!file) return;
+    selectedQuestionPaperFile = file;
+    const idleView = document.getElementById("qp-idle-view");
+    const attachedView = document.getElementById("qp-attached-view");
+    const nameEl = document.getElementById("qp-file-name");
+    const sizeEl = document.getElementById("qp-file-size");
+    const clearBtn = document.getElementById("btn-qp-clear");
+
+    if (idleView) idleView.style.display = "none";
+    if (attachedView) attachedView.style.display = "flex";
+    if (clearBtn) clearBtn.style.display = "inline-block";
+    if (nameEl) nameEl.textContent = file.name;
+    if (sizeEl) {
+      const kb = Math.round(file.size / 1024);
+      sizeEl.textContent = kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${kb} KB`;
+    }
+  }
+
+  function clearQuestionPaper() {
+    selectedQuestionPaperFile = null;
+    const idleView = document.getElementById("qp-idle-view");
+    const attachedView = document.getElementById("qp-attached-view");
+    const clearBtn = document.getElementById("btn-qp-clear");
+    const qpStatusPill = document.getElementById("qp-status-pill");
+
+    if (idleView) idleView.style.display = "flex";
+    if (attachedView) attachedView.style.display = "none";
+    if (clearBtn) clearBtn.style.display = "none";
+    if (qpStatusPill) qpStatusPill.style.display = "none";
+    if (qpFileEl) qpFileEl.value = "";
+  }
+
+  if (btnBrowseQp && qpFileEl) {
+    btnBrowseQp.addEventListener("click", (e) => {
+      e.stopPropagation();
+      qpFileEl.click();
+    });
+  }
+
+  if (qpFileEl) {
+    qpFileEl.addEventListener("change", (e) => {
+      if (e.target.files && e.target.files.length > 0) {
+        setQuestionPaper(e.target.files[0]);
+      }
+    });
+  }
+
+  if (btnQpClear) {
+    btnQpClear.addEventListener("click", (e) => {
+      e.stopPropagation();
+      clearQuestionPaper();
+    });
+  }
+
+  if (qpDropZoneEl) {
+    qpDropZoneEl.addEventListener("click", (e) => {
+      if (e.target !== btnBrowseQp && e.target !== btnQpClear) {
+        if (qpFileEl) qpFileEl.click();
+      }
+    });
+    qpDropZoneEl.addEventListener("dragover", (e) => {
+      e.preventDefault();
+      qpDropZoneEl.classList.add("dragover");
+    });
+    qpDropZoneEl.addEventListener("dragleave", () => {
+      qpDropZoneEl.classList.remove("dragover");
+    });
+    qpDropZoneEl.addEventListener("drop", (e) => {
+      e.preventDefault();
+      qpDropZoneEl.classList.remove("dragover");
+      if (e.dataTransfer.files && e.dataTransfer.files.length > 0) {
+        setQuestionPaper(e.dataTransfer.files[0]);
+      }
+    });
+  }
 
   // Zoom Fit Button - Toggles comfortable fit to screen so entire sheet & telemetry are visible
   const btnZoomFitEl = document.getElementById("btn-zoom-fit");
