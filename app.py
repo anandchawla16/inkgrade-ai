@@ -260,14 +260,14 @@ def get_paper_grounded_reply(query: str, context: dict, lang: str = "en") -> str
     student_name = context.get("student_name", "Student")
     overall_score = context.get("overall_score", "")
 
-    # Helper: Find question by query keyword
+    # Helper: Find question by query keyword with strict word boundary checking
     target_q = None
-    if "1" in q or "first" in q or "fraction" in q or "denominator" in q:
-        target_q = next((a for a in annotations if a.get("question_number") == 1), None)
-    elif "2" in q or "second" in q or "algebra" in q or "transpos" in q or "sign" in q or "2x" in q:
-        target_q = next((a for a in annotations if a.get("question_number") == 2), None)
-    elif "3" in q or "third" in q or "19" in q or "negative" in q or "pemdas" in q or "simplify" in q:
+    if re.search(r'\b(q3|question\s*3|problem\s*3|third|#3)\b', q) or "negative" in q or "pemdas" in q or "simplify" in q or re.search(r'\b3\b', q):
         target_q = next((a for a in annotations if a.get("question_number") == 3), None)
+    elif re.search(r'\b(q2|question\s*2|problem\s*2|second|#2)\b', q) or "algebra" in q or "transpos" in q or "sign" in q or "2x" in q or re.search(r'\b2\b', q):
+        target_q = next((a for a in annotations if a.get("question_number") == 2), None)
+    elif re.search(r'\b(q1|question\s*1|problem\s*1|first|#1)\b', q) or "fraction" in q or "denominator" in q or re.search(r'\b1\b', q):
+        target_q = next((a for a in annotations if a.get("question_number") == 1), None)
 
     if target_q:
         q_num = target_q.get("question_number", 1)
