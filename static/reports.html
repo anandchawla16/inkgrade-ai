@@ -24,19 +24,19 @@
 <main class="page">
   <div class="wrap stack gap-24">
     <div class="row between end gap-16">
-      <h1 class="h1">Where 7B is stuck.</h1>
+      <h1 class="h1" id="reportHeading">Where your class is stuck.</h1>
       <div class="row gap-10 end">
         <div class="field"><label for="fc" class="tiny">Class</label><select id="fc" class="input" style="min-height:44px;font-size:14px"><option>7B Math</option><option>7A Math</option></select></div>
-        <div class="field"><label for="fr" class="tiny">Assessments</label><select id="fr" class="input" style="min-height:44px;font-size:14px"><option>Last 3 (Oct–Nov)</option><option>Fractions Quiz only</option><option>This term</option></select></div>
+        <div class="field"><label for="fr" class="tiny">Assessments</label><select id="fr" class="input" style="min-height:44px;font-size:14px"><option value="all">All saved assessments</option></select></div>
         <button type="button" class="btn" onclick="window.print()">Download PDF</button>
       </div>
     </div>
 
     <section class="card kpis" aria-label="Summary numbers">
-      <div><div class="label muted">Sheets marked</div><div class="kpi-n">82</div></div>
-      <div><div class="label muted">Class mastery</div><div class="kpi-n">68%</div></div>
-      <div><div class="label muted">Weakest topic</div><div class="serif red" style="font-size:26px;line-height:1.2;padding-top:8px">Adding unlike fractions</div></div>
-      <div><div class="label muted">Need support</div><div class="kpi-n">5 <span style="font-size:18px">students</span></div></div>
+      <div><div class="label muted">Sheets marked</div><div class="kpi-n" id="kpiMarked">—</div></div>
+      <div><div class="label muted">Class mastery</div><div class="kpi-n" id="kpiMastery">—</div></div>
+      <div><div class="label muted">Weakest topic</div><div class="serif red" id="kpiWeakest" style="font-size:26px;line-height:1.2;padding-top:8px">—</div></div>
+      <div><div class="label muted">Need support</div><div class="kpi-n" id="kpiSupport">—</div></div>
     </section>
 
     <div class="row gap-24 start">
@@ -87,6 +87,8 @@
     <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
   </div>
 </footer>
-<script src="assets/app.js"></script>
+<script src="assets/firebase-config.js?v=firebase2"></script>
+<script src="assets/firebase-client.js?v=firebase2"></script>
+<script src="assets/app.js?v=firebase2"></script>
 </body>
 </html>

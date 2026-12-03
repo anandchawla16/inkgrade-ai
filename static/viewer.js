@@ -5,13 +5,22 @@ let currentSpeechUtterance = null;
 let currentAudioElement = null;
 let currentSelectedLang = "en"; // "en", "hi", "mr"
 let currentSelectedVoiceId = "en-male";
-let currentFeedbackStyle = localStorage.getItem("FEEDBACK_STYLE_V3") || "script";
+let currentFeedbackStyle = "script";
 let speechRecognition = null;
-let apiKey = localStorage.getItem("GEMINI_API_KEY") || "";
+let apiKey = "";
 let selectedQuestionPaperFile = null;
+let pendingUploadFile = null;
+let markingsVisible = true;
+let activeAnnotationIndex = 0;
 
 // DOM Elements
 const sampleListEl = document.getElementById("sample-list");
+const sheetSelectEl = document.getElementById("sheet-select");
+const binderDrawerEl = document.getElementById("binder-drawer");
+const binderBackdropEl = document.getElementById("binder-backdrop");
+const marginNotesTrackEl = document.getElementById("margin-notes-track");
+const selectedFocusCardEl = document.getElementById("selected-focus-card");
+const sheetTelemetryBarEl = document.getElementById("sheet-telemetry-bar");
 const dropZoneEl = document.getElementById("drop-zone");
 const fileInputEl = document.getElementById("file-input");
 const stageLoadingEl = document.getElementById("stage-loading");
@@ -56,11 +65,25 @@ const btnClearKeyEl = document.getElementById("btn-clear-key");
 let serverHasApiKey = false;
 
 // Initialize
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   updateApiKeyDisplay();
   applyFeedbackStyle(currentFeedbackStyle);
   checkServerConfig();
-  loadSampleSheets();
+  if (window.InkGradeFirebase) {
+    try {
+      const fbState = await window.InkGradeFirebase.init();
+      if (fbState && fbState.enabled && fbState.user) {
+        const prefs = await window.InkGradeFirebase.getPreferences();
+        if (prefs && prefs.geminiApiKey) {
+          apiKey = prefs.geminiApiKey;
+          updateApiKeyDisplay();
+        }
+      }
+    } catch (err) {
+      console.warn("Firebase viewer init skipped:", err);
+    }
+  }
+  await loadSampleSheets();
   setupEventListeners();
   initSpeechRecognition();
 });
@@ -109,7 +132,24 @@ async function loadSampleSheets() {
   try {
     const res = await fetch("/api/samples");
     const samples = await res.json();
-    assignmentsList = samples.map(s => ({ ...s, isCustom: false }));
+    let firebaseSubs = [];
+    if (window.InkGradeFirebase && window.InkGradeFirebase.isEnabled() && window.InkGradeFirebase.getUser()) {
+      try {
+        const saved = await window.InkGradeFirebase.loadSubmissions();
+        firebaseSubs = (saved || []).map(sub => ({
+          id: sub.id,
+          title: sub.title || `📄 ${sub.student_name || "Saved Sheet"}`,
+          subject: sub.subject || "Saved in Firebase",
+          description: `Saved score: ${sub.overall_score || "Marked"}`,
+          isCustom: true,
+          isSavedFirestore: true,
+          savedData: sub
+        }));
+      } catch (fsErr) {
+        console.warn("Could not load Firestore submissions:", fsErr);
+      }
+    }
+    assignmentsList = [...firebaseSubs, ...samples.map(s => ({ ...s, isCustom: false }))];
     renderBinderList();
 
     // Auto-load first sample on start!
@@ -124,24 +164,54 @@ async function loadSampleSheets() {
   }
 }
 
+function openBinderDrawer() {
+  if (binderDrawerEl) binderDrawerEl.classList.add("open");
+  if (binderBackdropEl) binderBackdropEl.style.display = "block";
+}
+
+function closeBinderDrawer() {
+  if (binderDrawerEl) binderDrawerEl.classList.remove("open");
+  if (binderBackdropEl) binderBackdropEl.style.display = "none";
+}
+
 function updateBinderCount() {
   const badge = document.getElementById("binder-count-badge");
   if (!badge) return;
   const count = assignmentsList.length;
-  badge.textContent = `(${count} ${count === 1 ? 'sheet' : 'sheets'})`;
+  badge.textContent = `(${count})`;
+}
+
+function renderSheetSwitcher() {
+  if (!sheetSelectEl) return;
+  sheetSelectEl.innerHTML = "";
+  if (assignmentsList.length === 0) {
+    const opt = document.createElement("option");
+    opt.value = "";
+    opt.textContent = "No assignments in binder";
+    sheetSelectEl.appendChild(opt);
+    return;
+  }
+  assignmentsList.forEach(a => {
+    const opt = document.createElement("option");
+    opt.value = a.id;
+    opt.textContent = a.title;
+    if (a.id === currentSampleId) opt.selected = true;
+    sheetSelectEl.appendChild(opt);
+  });
 }
 
 function renderBinderList() {
+  updateBinderCount();
+  renderSheetSwitcher();
   if (!sampleListEl) return;
   sampleListEl.innerHTML = "";
-  updateBinderCount();
 
   if (assignmentsList.length === 0) {
     sampleListEl.innerHTML = `
       <div class="empty-binder-msg">
-        <div>📂 Binder is empty.</div>
-        <div style="font-size: 11px; margin-top: 4px; color: #78716c;">All assignments have been deleted. Drop a worksheet above or restore default samples:</div>
-        <button type="button" class="btn-restore-samples" style="margin-top: 10px;" id="btn-restore-empty">
+        <div>Binder is empty.</div>
+        <div style="font-size: 11px; margin-top: 4px; color: #5F6478;">Drop a worksheet above or restore default samples:</div>
+        <button type="button" class="nav-btn nav-btn-sm" style="margin-top: 10px;" id="btn-restore-empty">
           ↺ Restore Sample Sheets
         </button>
       </div>
@@ -164,14 +234,15 @@ function renderBinderList() {
       <button class="btn-card-delete" title="Delete assignment from binder" aria-label="Delete assignment" data-id="${assignment.id}">
         🗑️
       </button>
-      <div class="sample-card-title">${assignment.title}</div>
-      <div class="sample-card-subject">${assignment.subject}</div>
-      <div class="sample-card-desc">${assignment.description || ''}</div>
+      <div class="sample-card-title">${escapeHtml(assignment.title)}</div>
+      <div class="sample-card-subject">${escapeHtml(assignment.subject)}</div>
+      <div class="sample-card-desc">${escapeHtml(assignment.description || '')}</div>
     `;
 
     // Click card to select & grade
     card.addEventListener("click", () => {
       selectAssignment(assignment.id, assignment.title);
+      closeBinderDrawer();
     });
 
     // Delete button click
@@ -189,12 +260,20 @@ function renderBinderList() {
 
 function selectAssignment(id, title) {
   currentSampleId = id;
+  if (sheetSelectEl && sheetSelectEl.value !== id) {
+    sheetSelectEl.value = id;
+  }
   document.querySelectorAll(".sample-card").forEach(c => {
     c.classList.toggle("active", c.dataset.id === id);
   });
   const assignment = assignmentsList.find(a => a.id === id);
   if (assignment) {
-    if (assignment.isCustom && assignment.file) {
+    if (assignment.isSavedFirestore && assignment.savedData) {
+      activeSheetNameEl.textContent = assignment.title;
+      renderGradedWorksheet(assignment.savedData);
+    } else if (assignment.isCustom && assignment.files && assignment.files.length) {
+      gradeUploadedFiles(assignment.files, false);
+    } else if (assignment.isCustom && assignment.file) {
       gradeUploadedFile(assignment.file, false);
     } else {
       gradeSampleSheet(assignment.id, assignment.title);
@@ -203,9 +282,14 @@ function selectAssignment(id, title) {
 }
 
 function deleteAssignment(id) {
+  const target = assignmentsList.find(a => a.id === id);
   const card = document.querySelector(`.sample-card[data-id="${id}"]`);
   if (card) {
     card.classList.add("deleting");
+  }
+
+  if (target && target.isSavedFirestore && window.InkGradeFirebase) {
+    window.InkGradeFirebase.deleteSubmission(id).catch(err => console.warn("Firestore deleteSubmission failed:", err));
   }
 
   setTimeout(() => {
@@ -228,6 +312,10 @@ function clearActiveWorksheet() {
   if (cWrap) cWrap.style.display = "none";
   if (sheetWrapperEl) sheetWrapperEl.style.display = "none";
   if (scoreCardSectionEl) scoreCardSectionEl.style.display = "none";
+  if (sheetTelemetryBarEl) sheetTelemetryBarEl.style.display = "none";
+  if (selectedFocusCardEl) selectedFocusCardEl.style.display = "none";
+  if (marginNotesTrackEl) marginNotesTrackEl.innerHTML = "";
+  if (annotationOverlayEl) annotationOverlayEl.innerHTML = "";
 
   const ocrSectionEl = document.getElementById("ocr-section");
   if (ocrSectionEl) ocrSectionEl.style.display = "none";
@@ -419,8 +507,9 @@ async function gradeSampleSheet(sampleId, title) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 25000);
 
+  const doFetch = window.InkGradeFirebase ? window.InkGradeFirebase.authFetch : fetch;
   try {
-    const res = await fetch("/api/grade", {
+    const res = await doFetch("/api/grade", {
       method: "POST",
       body: formData,
       signal: controller.signal
@@ -467,6 +556,7 @@ function escapeHtml(str) {
 // Grade Uploaded Custom Exam File(s) - Supports Single or Multi-Page Exams
 async function gradeUploadedFiles(fileList, addToList = true) {
   if (!fileList || !fileList.length) return;
+  closeBinderDrawer();
   const files = Array.from(fileList);
   const isMulti = files.length > 1;
 
@@ -505,8 +595,9 @@ async function gradeUploadedFiles(fileList, addToList = true) {
   const controller = new AbortController();
   const timeoutId = setTimeout(() => controller.abort(), 35000);
 
+  const doFetch = window.InkGradeFirebase ? window.InkGradeFirebase.authFetch : fetch;
   try {
-    const res = await fetch("/api/grade", {
+    const res = await doFetch("/api/grade", {
       method: "POST",
       body: formData,
       signal: controller.signal
@@ -517,6 +608,16 @@ async function gradeUploadedFiles(fileList, addToList = true) {
       throw new Error(errJson.detail || "Server error");
     }
     const data = await res.json();
+    if (window.InkGradeFirebase && window.InkGradeFirebase.isEnabled() && window.InkGradeFirebase.getUser()) {
+      data.id = currentSampleId || data.id;
+      window.InkGradeFirebase.saveSubmission(data).then(() => {
+        const entry = assignmentsList.find(a => a.id === data.id);
+        if (entry) {
+          entry.isSavedFirestore = true;
+          entry.savedData = data;
+        }
+      }).catch(err => console.warn("Firestore saveSubmission failed:", err));
+    }
     renderGradedWorksheet(data);
   } catch (err) {
     clearTimeout(timeoutId);
@@ -577,10 +678,21 @@ function switchPage(pageIndex) {
   });
 
   sheetImageEl.src = page.image_url;
-  requestAnimationFrame(() => {
-    drawAnnotations(page.annotations || []);
-    renderQuestionCards(page.annotations || []);
-  });
+  const pageAnns = page.annotations || [];
+  renderQuestionCards(pageAnns);
+  const triggerPageDraw = () => {
+    requestAnimationFrame(() => {
+      drawAnnotations(pageAnns);
+      if (pageAnns.length > 0) {
+        const firstErr = pageAnns.findIndex(a => a.status !== "correct");
+        highlightAnnotation(firstErr >= 0 ? firstErr : 0);
+      }
+    });
+  };
+  sheetImageEl.onload = triggerPageDraw;
+  if (sheetImageEl.complete && sheetImageEl.naturalHeight !== 0) {
+    triggerPageDraw();
+  }
 }
 
 // Question Breakdown Panel (SmartLearners simplicity)
@@ -801,30 +913,21 @@ function renderGradedWorksheet(data) {
     }
   }
 
-  // Populate Prominent Telemetry Bar Directly Below Image & in Top Toolbar
+  // Populate Subtle Telemetry Footer Bar
   if (data.telemetry) {
+    if (sheetTelemetryBarEl) sheetTelemetryBarEl.style.display = "flex";
     const barModel = document.getElementById("bar-model");
     if (barModel) barModel.textContent = data.telemetry.model_used;
     const barTokens = document.getElementById("bar-tokens");
     if (barTokens) barTokens.textContent = (data.telemetry.total_tokens || 0).toLocaleString();
     const barTokensDetail = document.getElementById("bar-tokens-detail");
-    if (barTokensDetail) barTokensDetail.textContent = `(${data.telemetry.prompt_tokens || 0} prompt / ${data.telemetry.candidate_tokens || 0} candidate)`;
+    if (barTokensDetail) barTokensDetail.textContent = `(${data.telemetry.prompt_tokens || 0} in / ${data.telemetry.candidate_tokens || 0} out)`;
     const barCost = document.getElementById("bar-cost");
     if (barCost) barCost.textContent = `${data.telemetry.cost_usd || "$0.000237"}`;
     const barLatency = document.getElementById("bar-latency");
     if (barLatency) barLatency.textContent = `${data.telemetry.latency_sec || 1.15}s`;
-
-    // Also populate top toolbar pill so cost/tokens are ALWAYS in sight!
-    const tbPill = document.getElementById("toolbar-telemetry-pill");
-    if (tbPill) tbPill.style.display = "inline-flex";
-    const tbModel = document.getElementById("tb-model");
-    if (tbModel) tbModel.textContent = data.telemetry.model_used;
-    const tbTokens = document.getElementById("tb-tokens");
-    if (tbTokens) tbTokens.textContent = (data.telemetry.total_tokens || 0).toLocaleString();
-    const tbCost = document.getElementById("tb-cost");
-    if (tbCost) tbCost.textContent = `${data.telemetry.cost_usd || "$0.0002"}`;
-    const tbLat = document.getElementById("tb-lat");
-    if (tbLat) tbLat.textContent = `${data.telemetry.latency_sec || 1.15}s`;
+  } else if (sheetTelemetryBarEl) {
+    sheetTelemetryBarEl.style.display = "none";
   }
 
   // Enable Voice & Inputs
@@ -857,10 +960,17 @@ function renderGradedWorksheet(data) {
   initTeacherChat(data);
 
   // Load Image and Overlay Markings for active page
+  const pageAnns = pages[0].annotations || [];
   sheetImageEl.src = pages[0].image_url;
   const triggerDraw = () => {
     requestAnimationFrame(() => {
-      drawAnnotations(pages[0].annotations || []);
+      drawAnnotations(pageAnns);
+      if (pageAnns.length > 0) {
+        const firstErr = pageAnns.findIndex(a => a.status !== "correct");
+        highlightAnnotation(firstErr >= 0 ? firstErr : 0);
+      } else if (selectedFocusCardEl) {
+        selectedFocusCardEl.style.display = "none";
+      }
     });
   };
 
@@ -872,33 +982,39 @@ function renderGradedWorksheet(data) {
   // NOTE: Voice output is strictly ON-CLICK ONLY (Question-wise). Auto-play is completely disabled.
 }
 
-// Draw Digital Teacher Ink over Image using 100% Pure Relative Coordinates (%)
+// Option 2: Clean Paper Outlines + Synchronized Collision-Free Red-Pen Margin Gutter
+function getActiveAnnotations() {
+  if (!currentWorksheetData) return [];
+  if (currentWorksheetData.pages && currentWorksheetData.pages[activePageIndex]) {
+    return currentWorksheetData.pages[activePageIndex].annotations || [];
+  }
+  return currentWorksheetData.annotations || [];
+}
+
 function drawAnnotations(annotations) {
   annotationOverlayEl.innerHTML = "";
+  if (marginNotesTrackEl) {
+    marginNotesTrackEl.innerHTML = "";
+    marginNotesTrackEl.style.minHeight = "";
+  }
   if (!annotations || !annotations.length) return;
 
-  // Ensure current design & font theme is applied to overlay & wrapper
-  const validThemes = ["theme-capsule", "theme-script", "theme-sticky", "theme-stamp"];
-  annotationOverlayEl.classList.remove(...validThemes);
-  annotationOverlayEl.classList.add(`theme-${currentFeedbackStyle}`);
-  if (sheetWrapperEl) {
-    sheetWrapperEl.classList.remove(...validThemes);
-    sheetWrapperEl.classList.add(`theme-${currentFeedbackStyle}`);
-  }
+  annotationOverlayEl.classList.toggle("hidden-markings", !markingsVisible);
+
+  // Measure rendered paper height for vertical alignment in margin gutter
+  const imgHeight = sheetImageEl ? (sheetImageEl.clientHeight || 680) : 680;
+  const marginItems = [];
 
   annotations.forEach((ann, idx) => {
     const [ymin, xmin, ymax, xmax] = ann.box_2d || [100, 100, 200, 400];
-    
-    // Normalized 0-1000 converted directly to pure percentages (%)
-    // This locks boxes physically to the image pixels at ANY zoom level or screen size!
     const topPct = (ymin / 10).toFixed(2);
     const leftPct = (xmin / 10).toFixed(2);
-    const widthPct = ((xmax - xmin) / 10).toFixed(2);
-    const heightPct = ((ymax - ymin) / 10).toFixed(2);
-
+    const widthPct = Math.max(4, (xmax - xmin) / 10).toFixed(2);
+    const heightPct = Math.max(3, (ymax - ymin) / 10).toFixed(2);
     const isCorrect = ann.status === "correct";
+    const qNum = ann.question_number || (idx + 1);
 
-    // 1. Create Bounding Box (Clean non-intrusive dashed border with transparent interior)
+    // 1. Clean Non-Occluding Dashed Outline + Small Corner Tick on Paper
     const boxEl = document.createElement("div");
     boxEl.className = isCorrect ? "correct-box" : "correction-box";
     boxEl.id = `box-ann-${idx}`;
@@ -907,63 +1023,106 @@ function drawAnnotations(annotations) {
     boxEl.style.width = `${widthPct}%`;
     boxEl.style.height = `${heightPct}%`;
 
-    // 2. Create Floating Teacher Badge
-    // Anchored in the blank margin column so it NEVER overlaps question or answer!
-    const badgeEl = document.createElement("div");
-    badgeEl.className = isCorrect ? "teacher-correct-badge" : "teacher-note-badge";
-
-    const xmaxPct = Number(leftPct) + Number(widthPct);
-    const yminPct = Number(topPct);
-
-    // If there is blank margin space on the right (box ends at or before 78% width),
-    // place badge in the empty right margin (Zero Overlap with Question or Answer!)
-    if (xmaxPct <= 78) {
-      badgeEl.classList.add("badge-margin-right");
-    } else {
-      // For wide / full-width problems, place badge inside bottom-right where there is clear blank paper
-      badgeEl.classList.add("badge-inside-bottom-right");
-    }
-
-    if (isCorrect) {
-      const answerDisplay = ann.student_answer || ann.expected_answer || "";
-      const answerSnippet = answerDisplay ? `<br><span class="ans-pill">Ans = ${answerDisplay}</span>` : "";
-      badgeEl.innerHTML = `✓ <strong>Q${ann.question_number}: Correct!</strong>${answerSnippet}`;
-    } else {
-      let noteText = ann.teacher_note || "";
-      let formattedNote = noteText;
-      if (noteText.includes("!")) {
-        const parts = noteText.split("!");
-        formattedNote = `${parts[0]}!<br><span class="note-math-step">${parts.slice(1).join("!").trim()}</span>`;
-      } else if (noteText.includes(":")) {
-        const parts = noteText.split(":");
-        formattedNote = `${parts[0]}:<br><span class="note-math-step">${parts.slice(1).join(":").trim()}</span>`;
-      }
-      badgeEl.innerHTML = `<span class="note-pointer">↳</span> <strong>Q${ann.question_number}:</strong> ${formattedNote}`;
-    }
+    const tickEl = document.createElement("span");
+    tickEl.className = xmax > 880 ? "sheet-tick inside-right" : "sheet-tick";
+    tickEl.textContent = `Q${qNum} ${isCorrect ? "✓" : "✗"}`;
+    boxEl.appendChild(tickEl);
 
     boxEl.addEventListener("click", (e) => {
       e.stopPropagation();
       highlightAnnotation(idx);
-      playQuestionAudio(ann, ann.question_number);
+      playQuestionAudio(ann, qNum);
     });
 
-    badgeEl.addEventListener("click", (e) => {
-      e.stopPropagation();
-      highlightAnnotation(idx);
-      playQuestionAudio(ann, ann.question_number);
-    });
-
-    // Pinned directly inside box container but positioned outside its borders
-    boxEl.appendChild(badgeEl);
     annotationOverlayEl.appendChild(boxEl);
+
+    // 2. Build Margin Gutter Note Card
+    if (marginNotesTrackEl) {
+      const noteEl = document.createElement("div");
+      noteEl.className = `margin-note ${isCorrect ? "ok" : ""}`;
+      noteEl.id = `margin-note-${idx}`;
+
+      const ansBadge = isCorrect
+        ? (ann.student_answer ? `Ans: ${escapeHtml(ann.student_answer)}` : "1 / 1")
+        : (ann.expected_answer ? `Ans: ${escapeHtml(ann.expected_answer)}` : "0 / 1");
+
+      const noteText = escapeHtml(ann.teacher_note || (isCorrect ? "Correct!" : "Needs review"));
+      noteEl.innerHTML = `
+        <div class="margin-note-head">
+          <span>Q${qNum}</span>
+          <span class="margin-note-status">${isCorrect ? "✓ Correct" : "✗ Error"} · ${ansBadge}</span>
+        </div>
+        <div class="margin-note-hand">${noteText}</div>
+      `;
+
+      noteEl.addEventListener("click", (e) => {
+        e.stopPropagation();
+        highlightAnnotation(idx);
+        playQuestionAudio(ann, qNum);
+      });
+
+      marginNotesTrackEl.appendChild(noteEl);
+      marginItems.push({
+        el: noteEl,
+        desiredTop: Math.max(8, Math.round((ymin / 1000) * imgHeight))
+      });
+    }
   });
+
+  // Collision-free vertical layout in the margin gutter
+  if (marginNotesTrackEl && marginItems.length > 0) {
+    marginItems.sort((a, b) => a.desiredTop - b.desiredTop);
+    let nextMinTop = 8;
+    marginItems.forEach(item => {
+      const cardTop = Math.max(item.desiredTop, nextMinTop);
+      item.el.style.top = `${cardTop}px`;
+      const h = item.el.offsetHeight || 68;
+      nextMinTop = cardTop + h + 8;
+    });
+    marginNotesTrackEl.style.minHeight = `${Math.max(imgHeight, nextMinTop + 8)}px`;
+  }
+}
+
+function updateSelectedFocusCard(ann, idx) {
+  if (!selectedFocusCardEl || !ann) return;
+  const isCorrect = ann.status === "correct";
+  const qNum = ann.question_number || (idx + 1);
+  selectedFocusCardEl.style.display = "block";
+  selectedFocusCardEl.className = `selected-focus-card ${isCorrect ? "ok" : ""}`;
+
+  const ansLine = isCorrect
+    ? (ann.student_answer ? `Answer: <strong>${escapeHtml(ann.student_answer)}</strong>` : "Correct solution")
+    : `Student: <strong>${escapeHtml(ann.student_answer || "N/A")}</strong>${ann.expected_answer ? ` · Expected: <strong>${escapeHtml(ann.expected_answer)}</strong>` : ""}`;
+
+  selectedFocusCardEl.innerHTML = `
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+      <strong>Focused: Question ${qNum}</strong>
+      <button type="button" class="nav-btn nav-btn-sm" id="btn-focus-listen">🔊 Listen</button>
+    </div>
+    <div style="color:${isCorrect ? 'var(--green)' : 'var(--red)'};font-weight:600;margin-bottom:4px;">${escapeHtml(ann.teacher_note || "")}</div>
+    <div style="font-size:11px;color:var(--muted);">${ansLine}</div>
+  `;
+
+  const focusListenBtn = document.getElementById("btn-focus-listen");
+  if (focusListenBtn) {
+    focusListenBtn.addEventListener("click", () => {
+      playQuestionAudio(ann, qNum, focusListenBtn);
+    });
+  }
 }
 
 function highlightAnnotation(index) {
+  activeAnnotationIndex = index;
   document.querySelectorAll(".correction-box, .correct-box").forEach(b => b.classList.remove("active"));
   const target = document.getElementById(`box-ann-${index}`);
   if (target) {
     target.classList.add("active");
+  }
+
+  document.querySelectorAll(".margin-note").forEach(m => m.classList.remove("active"));
+  const targetMargin = document.getElementById(`margin-note-${index}`);
+  if (targetMargin) {
+    targetMargin.classList.add("active");
   }
 
   // Also highlight corresponding question card in right panel
@@ -973,12 +1132,18 @@ function highlightAnnotation(index) {
     targetCard.classList.add("active");
     targetCard.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
+
+  const anns = getActiveAnnotations();
+  if (anns[index]) {
+    updateSelectedFocusCard(anns[index], index);
+  }
 }
 
 // Re-draw on window resize so coordinates scale with image
 window.addEventListener("resize", () => {
   if (currentWorksheetData) {
-    drawAnnotations(currentWorksheetData.annotations);
+    drawAnnotations(getActiveAnnotations());
+    highlightAnnotation(activeAnnotationIndex);
   }
 });
 
@@ -1308,8 +1473,9 @@ async function askTeacherFollowUp(questionText) {
   if (micStatusEl) micStatusEl.textContent = "Teacher is reviewing your paper...";
   if (btnSendQuestionEl) btnSendQuestionEl.disabled = true;
 
+  const doFetch = window.InkGradeFirebase ? window.InkGradeFirebase.authFetch : fetch;
   try {
-    const res = await fetch("/api/ask-teacher", {
+    const res = await doFetch("/api/ask-teacher", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
@@ -1516,12 +1682,60 @@ function setupEventListeners() {
     });
   }
 
+  // Binder Drawer & Header Sheet Switcher
+  const btnToggleBinder = document.getElementById("btn-toggle-binder");
+  const btnCloseBinder = document.getElementById("btn-close-binder");
+  const btnRestoreSamples = document.getElementById("btn-restore-samples");
+  const btnToggleMarkings = document.getElementById("btn-toggle-markings");
+  const btnDeleteActive = document.getElementById("btn-delete-active-sheet");
+
+  if (btnToggleBinder) {
+    btnToggleBinder.addEventListener("click", () => {
+      if (binderDrawerEl && binderDrawerEl.classList.contains("open")) {
+        closeBinderDrawer();
+      } else {
+        openBinderDrawer();
+      }
+    });
+  }
+  if (btnCloseBinder) btnCloseBinder.addEventListener("click", closeBinderDrawer);
+  if (binderBackdropEl) binderBackdropEl.addEventListener("click", closeBinderDrawer);
+  if (btnRestoreSamples) btnRestoreSamples.addEventListener("click", restoreDefaultSamples);
+
+  if (sheetSelectEl) {
+    sheetSelectEl.addEventListener("change", (e) => {
+      const selectedId = e.target.value;
+      const item = assignmentsList.find(a => a.id === selectedId);
+      if (item) {
+        selectAssignment(item.id, item.title);
+      }
+    });
+  }
+
+  if (btnToggleMarkings) {
+    btnToggleMarkings.addEventListener("click", () => {
+      markingsVisible = !markingsVisible;
+      if (annotationOverlayEl) {
+        annotationOverlayEl.classList.toggle("hidden-markings", !markingsVisible);
+      }
+      btnToggleMarkings.textContent = markingsVisible ? "Markings: ON" : "Markings: OFF";
+    });
+  }
+
+  if (btnDeleteActive) {
+    btnDeleteActive.addEventListener("click", () => {
+      if (currentSampleId) {
+        deleteAssignment(currentSampleId);
+      }
+    });
+  }
+
   // Header and Empty State Upload Buttons
   const btnHeaderUpload = document.getElementById("btn-header-upload");
-  if (btnHeaderUpload) btnHeaderUpload.addEventListener("click", () => fileInputEl.click());
+  if (btnHeaderUpload) btnHeaderUpload.addEventListener("click", () => openBinderDrawer());
 
   const btnEmptyUpload = document.getElementById("btn-empty-upload");
-  if (btnEmptyUpload) btnEmptyUpload.addEventListener("click", () => fileInputEl.click());
+  if (btnEmptyUpload) btnEmptyUpload.addEventListener("click", () => openBinderDrawer());
 
   // Upload & File Browser Controls (Pinned Left) - Multi-Page File Selection
   const btnBrowseFile = document.getElementById("btn-browse-file");
@@ -1677,6 +1891,12 @@ function setupEventListeners() {
           imgEl.style.width = "";
         }
       }
+      requestAnimationFrame(() => {
+        if (currentWorksheetData) {
+          drawAnnotations(getActiveAnnotations());
+          highlightAnnotation(activeAnnotationIndex);
+        }
+      });
     });
   }
 
@@ -1693,10 +1913,8 @@ function setupEventListeners() {
 
   btnSaveKeyEl.addEventListener("click", () => {
     apiKey = inputApiKeyEl.value.trim();
-    if (apiKey) {
-      localStorage.setItem("GEMINI_API_KEY", apiKey);
-    } else {
-      localStorage.removeItem("GEMINI_API_KEY");
+    if (window.InkGradeFirebase && window.InkGradeFirebase.isEnabled() && window.InkGradeFirebase.getUser()) {
+      window.InkGradeFirebase.savePreferences({ geminiApiKey: apiKey }).catch(err => console.warn("Failed saving API key to Firestore:", err));
     }
     updateApiKeyDisplay();
     apiModalEl.style.display = "none";
@@ -1713,7 +1931,9 @@ function setupEventListeners() {
 
   btnClearKeyEl.addEventListener("click", () => {
     apiKey = "";
-    localStorage.removeItem("GEMINI_API_KEY");
+    if (window.InkGradeFirebase && window.InkGradeFirebase.isEnabled() && window.InkGradeFirebase.getUser()) {
+      window.InkGradeFirebase.savePreferences({ geminiApiKey: "" }).catch(() => {});
+    }
     updateApiKeyDisplay();
     apiModalEl.style.display = "none";
     pendingUploadFile = null;

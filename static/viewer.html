@@ -3,338 +3,229 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>InkGrade AI — Handwritten Worksheet Grader & Voice Tutor</title>
+  <title>InkGrade — Spatial Margin Reviewer</title>
+  <link rel="icon" href="/assets/favicon.svg" type="image/svg+xml">
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Caveat:wght@600;700&family=Crimson+Pro:ital,wght@0,500;0,600;0,700;1,600&family=Plus+Jakarta+Sans:wght@500;600;700;800&family=JetBrains+Mono:wght@400;500;700&display=swap" rel="stylesheet">
+  <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="/viewer.css">
 </head>
 <body>
 
-  <!-- Top Navigation -->
+  <!-- Slim Single-Line Header -->
   <header class="navbar">
-    <div class="nav-brand">
-      <a href="classes.html" style="text-decoration:none; color:#1e293b; display:inline-flex; align-items:center; gap:6px; margin-right:8px; font-size:13px; font-weight:600; padding:6px 12px; border:1.5px solid #cbd5e1; border-radius:6px; background:#fff; transition:all 0.15s ease;">← Mark Book</a>
-      <div class="brand-logo">
-        <span class="pen-icon">✍️</span>
+    <div class="nav-left">
+      <a href="classes.html" class="nav-btn">← Mark Book</a>
+      <a href="index.html" class="brand-link" title="InkGrade Home">
+        <img src="/assets/logo-mark.svg" alt="" class="brand-mark">
+        <span class="brand-name">InkGrade</span>
+      </a>
+      <div class="sheet-switcher-wrap">
+        <select id="sheet-select" class="sheet-select" aria-label="Switch assignment">
+          <option value="">Loading assignments...</option>
+        </select>
       </div>
-      <div>
-        <div class="brand-title">InkGrade <span class="ai-badge">Spatial Canvas</span></div>
-        <div class="brand-subtitle">Gemini Multimodal Spatial Grader • Teacher Desk View</div>
-      </div>
-    </div>
-
-    <!-- Authentic Teacher Rubber Stamp -->
-    <div class="nav-center-stamp" id="nav-stamp-container" style="display: none;">
-      <div class="rubber-stamp" id="rubber-stamp">
-        SCORE: <span id="stamp-score">1 / 3 (33%)</span> • <span id="stamp-verdict">NEEDS REVISION</span>
+      <div class="nav-score-wrap" id="nav-stamp-container" style="display: none;">
+        <span class="rubber-stamp" id="rubber-stamp">
+          <span id="stamp-score">2 / 5 (40%)</span> · <span id="stamp-verdict">NEEDS REVISION</span>
+        </span>
       </div>
     </div>
 
     <div class="nav-actions">
-      <button id="btn-header-upload" class="btn-primary-highlight">
-        <span>📤</span> <strong>Upload Worksheet</strong>
+      <button type="button" id="btn-toggle-binder" class="nav-btn" title="Open Upload &amp; Assignment Binder">
+        📁 Binder <span id="binder-count-badge">(0)</span>
       </button>
-      <div class="status-pill">
-        <span class="status-dot"></span>
-        <span id="model-status">Gemini 3.8 Flash Vision</span>
-      </div>
-      <button id="btn-api-key" class="btn-secondary" title="Configure Gemini API Key">
-        <span>🔑</span> <span id="api-key-label">API Key: Demo Mode</span>
+      <button type="button" id="btn-header-upload" class="nav-btn nav-btn-red">
+        + Upload
+      </button>
+      <button type="button" id="btn-api-key" class="nav-btn" title="Configure Gemini API Key">
+        🔑 <span id="api-key-label">API Key: Demo Mode</span>
       </button>
     </div>
   </header>
 
-  <!-- Main App Layout -->
+  <!-- Main Workspace: Margin-Gutter Spread + Right Tutor -->
   <main class="app-layout">
 
-    <!-- Left Panel: Worksheet Selector & Stats -->
-    <aside class="sidebar-left">
-
-      <!-- 📤 UPLOAD & FILE BROWSER SECTION (ALWAYS ON LEFT SIDE) -->
-      <div class="panel-section upload-browser-section" id="upload-browser-section">
-        <div class="section-header-row">
-          <h3 class="section-title">📤 Upload Exam</h3>
-          <span class="left-fixed-badge" title="Upload 1 or more exam pages">Multi-Page</span>
+    <!-- Slide-Over Upload & Binder Drawer (Closed by Default — Zero Clutter) -->
+    <div class="drawer-backdrop" id="binder-backdrop" style="display: none;"></div>
+    <aside class="binder-drawer" id="binder-drawer" aria-label="Upload and Assignment Binder">
+      <div class="drawer-head">
+        <div>
+          <h2 class="drawer-title">Binder &amp; Upload</h2>
+          <span class="drawer-sub">Upload exam sheets or manage saved papers</span>
         </div>
-        <p class="section-desc">Drop handwritten exam sheets, test papers, or browse (select 1 or multiple photos):</p>
-        
-        <div class="upload-zone" id="drop-zone">
-          <input type="file" id="file-input" accept="image/*" multiple style="display: none;">
-          <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;">
-          <div class="upload-icon">📁</div>
-          <div class="upload-text"><strong>Drop exam worksheet(s)</strong> or click to browse</div>
-          <div class="upload-hint">Upload single or multi-page exams (JPG, PNG, WebP)</div>
-          
-          <div class="upload-actions-row">
-            <button type="button" class="btn-browse-file" id="btn-browse-file">
-              📂 Browse (Multi-Page)
-            </button>
-            <button type="button" class="btn-camera-snap" id="btn-camera-snap">
-              📷 Camera
-            </button>
-          </div>
-        </div>
+        <button type="button" id="btn-close-binder" class="nav-btn nav-btn-sm" aria-label="Close binder">✕</button>
+      </div>
 
-        <!-- 📑 Optional Question Paper / Marking Scheme Upload Zone -->
-        <div class="qp-upload-container" id="qp-upload-container">
-          <div class="qp-header-row">
-            <div class="qp-title-wrap">
-              <span class="qp-icon">📑</span>
-              <span class="qp-label">Question Paper / Rubric</span>
-              <span class="qp-opt-tag">Optional</span>
-            </div>
-            <button type="button" class="btn-qp-clear" id="btn-qp-clear" style="display: none;" title="Remove Question Paper">✕ Clear</button>
+      <div class="drawer-scroll">
+        <div class="panel-section upload-browser-section" id="upload-browser-section">
+          <div class="section-header-row">
+            <h3 class="section-title">Upload Exam</h3>
+            <span class="tag-pill">Multi-Page</span>
           </div>
-          <div class="qp-drop-zone" id="qp-drop-zone">
-            <input type="file" id="qp-file-input" accept="image/*,application/pdf" style="display: none;">
-            <div class="qp-idle-view" id="qp-idle-view">
-              <span class="qp-subtext">Drop QP (PDF/Image) or</span>
-              <button type="button" class="btn-browse-qp" id="btn-browse-qp">📄 Attach QP</button>
+          <div class="upload-zone" id="drop-zone">
+            <input type="file" id="file-input" accept="image/*" multiple style="display: none;">
+            <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;">
+            <div class="upload-text"><strong>Drop worksheet(s)</strong> or click to browse</div>
+            <div class="upload-hint">JPG, PNG, WebP (single or multi-page)</div>
+            <div class="upload-actions-row">
+              <button type="button" class="nav-btn nav-btn-sm" id="btn-browse-file">Browse Files</button>
+              <button type="button" class="nav-btn nav-btn-sm" id="btn-camera-snap">Camera</button>
             </div>
-            <div class="qp-attached-view" id="qp-attached-view" style="display: none;">
-              <span class="qp-file-badge">📑 Attached</span>
-              <span class="qp-file-name" id="qp-file-name">question_paper.pdf</span>
-              <span class="qp-file-size" id="qp-file-size">120 KB</span>
+          </div>
+
+          <div class="qp-upload-container" id="qp-upload-container">
+            <div class="qp-header-row">
+              <span class="qp-label">Question Paper / Rubric <span class="qp-opt-tag">(Optional)</span></span>
+              <button type="button" class="btn-qp-clear" id="btn-qp-clear" style="display: none;">✕ Clear</button>
+            </div>
+            <div class="qp-drop-zone" id="qp-drop-zone">
+              <input type="file" id="qp-file-input" accept="image/*,application/pdf" style="display: none;">
+              <div class="qp-idle-view" id="qp-idle-view">
+                <span class="qp-subtext">Drop QP (PDF/Image) or</span>
+                <button type="button" class="nav-btn nav-btn-sm" id="btn-browse-qp">Attach QP</button>
+              </div>
+              <div class="qp-attached-view" id="qp-attached-view" style="display: none;">
+                <span class="qp-file-badge">Attached:</span>
+                <span class="qp-file-name" id="qp-file-name">question_paper.pdf</span>
+                <span class="qp-file-size" id="qp-file-size">120 KB</span>
+              </div>
             </div>
           </div>
         </div>
-      </div>
 
-      <!-- 📁 STUDENT ASSIGNMENT BINDER (WITH DELETE OPTIONS) -->
-      <div class="panel-section binder-section" id="binder-section">
-        <div class="section-header-row">
-          <div>
-            <h3 class="section-title">📁 Assignment Binder</h3>
-            <span class="binder-count-badge" id="binder-count-badge">Loading...</span>
+        <div class="panel-section binder-section" id="binder-section">
+          <div class="section-header-row">
+            <h3 class="section-title">Saved Sheets</h3>
+            <button type="button" class="nav-btn nav-btn-sm" id="btn-restore-samples" title="Restore default sample worksheets">↺ Restore</button>
           </div>
-          <button class="btn-restore-samples" id="btn-restore-samples" title="Restore default sample worksheets">
-            ↺ Restore All
-          </button>
-        </div>
-        <p class="section-desc">Click an assignment to grade, or click <strong>🗑️</strong> to delete from binder:</p>
-        
-        <div class="sample-cards-list" id="sample-list">
-          <!-- Populated dynamically with delete buttons -->
-        </div>
-      </div>
-
-      <!-- Live Worksheet Summary Card -->
-      <div class="panel-section score-card-section" id="score-card-section" style="display: none;">
-        <h3 class="section-title">📋 Teacher Report</h3>
-        <div class="score-card">
-          <div class="score-header">
-            <div>
-              <div class="student-name" id="card-student-name">Alex Miller</div>
-              <div class="subject-tag" id="card-subject">Math</div>
-            </div>
-            <div class="score-badge" id="card-score">2 / 5</div>
-          </div>
-          <p class="score-summary" id="card-summary">...</p>
-        </div>
-      </div>
-
-      <!-- Handwriting OCR Extraction Console Section -->
-      <div class="panel-section ocr-section" id="ocr-section" style="display: none;">
-        <div class="ocr-title-row">
-          <h3 class="section-title">✒️ Handwriting Transcript</h3>
-          <span class="ocr-tag">Fountain Pen Log</span>
-        </div>
-        <p class="section-desc">Exact text & steps recognized from student handwriting:</p>
-        <div class="ocr-console-card" id="ocr-console-card">
-          <!-- Populated by JS -->
-        </div>
-      </div>
-
-      <!-- AI Cost, Model & Token Telemetry Section -->
-      <div class="panel-section telemetry-section" id="telemetry-section" style="display: none;">
-        <div class="ocr-title-row">
-          <h3 class="section-title">⚡ Model & Cost Telemetry</h3>
-          <span class="telemetry-tag" id="telemetry-model-tag">Gemini Flash</span>
-        </div>
-        <div class="telemetry-grid">
-          <div class="telemetry-item">
-            <span class="telemetry-label">Active Model</span>
-            <span class="telemetry-val" id="tel-model">gemini-3.8-flash</span>
-          </div>
-          <div class="telemetry-item">
-            <span class="telemetry-label">Total Tokens</span>
-            <span class="telemetry-val highlight-num" id="tel-tokens">1,030</span>
-          </div>
-          <div class="telemetry-item">
-            <span class="telemetry-label">Prompt Tokens</span>
-            <span class="telemetry-val" id="tel-prompt-tokens">582 (Image + Rules)</span>
-          </div>
-          <div class="telemetry-item">
-            <span class="telemetry-label">Output Tokens</span>
-            <span class="telemetry-val" id="tel-candidate-tokens">448 (JSON Boxes)</span>
-          </div>
-          <div class="telemetry-item highlight-box">
-            <span class="telemetry-label">Estimated Cost</span>
-            <span class="telemetry-val green" id="tel-cost">$0.000237 (~0.02¢)</span>
-          </div>
-          <div class="telemetry-item">
-            <span class="telemetry-label">Inference Time</span>
-            <span class="telemetry-val" id="tel-latency">1.15s</span>
-          </div>
-        </div>
-        <div class="telemetry-note">
-          💡 Free Tier: $0.00 | Paid Tier: ~$0.00024/sheet (~4,200 sheets per $1)
+          <div class="sample-cards-list" id="sample-list"></div>
         </div>
       </div>
     </aside>
 
-    <!-- Center Stage: The Interactive Paper Sheet -->
+    <!-- Center Desk: Paper + Synchronized Red-Pen Margin Gutter -->
     <section class="stage-container">
       <div class="stage-toolbar">
         <div class="toolbar-info">
-          <span id="active-sheet-name">Select a worksheet to begin</span>
-          <span class="legend">
-            <span class="legend-item"><span class="legend-dot green"></span> Correct (✓)</span>
-            <span class="legend-item"><span class="legend-dot red"></span> Error Annotated</span>
-          </span>
-          <span class="qp-status-pill" id="qp-status-pill" style="display: none;" title="Grounded to Question Paper / Rubric">📑 QP Grounded</span>
-          <!-- Live Telemetry Badge directly in the toolbar so it's always in view -->
-          <div class="toolbar-telemetry-pill" id="toolbar-telemetry-pill" style="display: none;">
-            <span class="tb-item">⚡ <strong id="tb-model">Gemini Flash</strong></span>
-            <span class="tb-item">🪙 <strong id="tb-tokens">1,030</strong> tokens</span>
-            <span class="tb-item highlight-green">💵 <strong id="tb-cost">$0.0002</strong> (~0.02¢)</span>
-            <span class="tb-item">⏱️ <strong id="tb-lat">1.15s</strong></span>
+          <span class="active-sheet-name" id="active-sheet-name">Select a worksheet to begin</span>
+          <span class="qp-status-pill" id="qp-status-pill" style="display: none;">QP Grounded</span>
+          <div class="page-tabs-bar" id="page-tabs-bar" style="display: none;">
+            <div class="page-tabs-list" id="page-tabs-list"></div>
+            <button type="button" class="nav-btn nav-btn-sm" id="btn-add-page" title="Add another page">+ Page</button>
           </div>
         </div>
-        <div class="toolbar-actions">
-          <button id="btn-toggle-markings" class="btn-tool" title="Toggle teacher markings on/off to view original handwriting clearly">
-            <span>👁️</span> Markings: ON
-          </button>
-          <button id="btn-zoom-fit" class="btn-tool" title="Fit to screen">Fit</button>
-          <button id="btn-re-grade" class="btn-primary-sm" style="display: none;">Re-analyze</button>
-          <button id="btn-delete-active-sheet" class="btn-tool-danger" title="Remove / Clear active worksheet from stage" style="display: none;">
-            <span>🗑️</span> Remove Sheet
-          </button>
-        </div>
-      </div>
 
-      <!-- Multi-Page Exam Navigation Bar (Displayed when submission has multiple pages or custom uploads) -->
-      <div class="page-tabs-bar" id="page-tabs-bar" style="display: none;">
-        <span class="page-tabs-label">📄 Exam Pages:</span>
-        <div class="page-tabs-list" id="page-tabs-list">
-          <!-- Injected dynamically: Page 1, Page 2 ... -->
+        <div class="toolbar-actions">
+          <button type="button" id="btn-toggle-markings" class="nav-btn nav-btn-sm" title="Toggle paper highlights on/off">Markings: ON</button>
+          <button type="button" id="btn-zoom-fit" class="nav-btn nav-btn-sm" title="Fit to screen">Fit</button>
+          <button type="button" id="btn-re-grade" class="nav-btn nav-btn-sm" style="display: none;">Re-analyze</button>
+          <button type="button" id="btn-delete-active-sheet" class="nav-btn nav-btn-sm nav-btn-danger" title="Remove active worksheet from binder" style="display: none;">Remove</button>
         </div>
-        <button type="button" class="btn-add-page" id="btn-add-page" title="Add another page to this exam">+ Add Page</button>
       </div>
 
       <div class="stage-viewport" id="stage-viewport">
-        <!-- High-End Interactive Progress Card & Stepper -->
+        <!-- Loading Progress Card -->
         <div class="stage-loading" id="stage-loading" style="display: none;">
           <div class="progress-card">
             <div class="progress-header">
               <div class="progress-spinner-sm"></div>
               <div>
-                <div class="loading-title" id="loading-title">Analyzing Handwritten Sheet...</div>
-                <div class="loading-elapsed" id="loading-elapsed">⏱️ Elapsed: 0.0s</div>
+                <div class="loading-title" id="loading-title">Reading &amp; Marking Sheet…</div>
+                <div class="loading-elapsed" id="loading-elapsed">Elapsed: 0.0s</div>
               </div>
               <div class="progress-pct" id="progress-pct">20%</div>
             </div>
-
-            <!-- Dynamic Animated Progress Bar -->
             <div class="progress-track">
               <div class="progress-bar-fill" id="progress-bar-fill" style="width: 20%;"></div>
             </div>
-
-            <!-- Live Stepper Indicators -->
             <div class="progress-steps-list">
               <div class="step-item step-done" id="step-1">
-                <span class="step-icon">📤</span>
-                <span class="step-label">1. Image Optimization & Resolution Scaling</span>
+                <span class="step-label">1. Image Optimization</span>
                 <span class="step-status">Complete ✓</span>
               </div>
               <div class="step-item step-active" id="step-2">
-                <span class="step-icon">🔍</span>
-                <span class="step-label">2. Handwriting OCR & Text Transcription</span>
-                <span class="step-status">Processing...</span>
+                <span class="step-label">2. Handwriting OCR</span>
+                <span class="step-status">Processing…</span>
               </div>
               <div class="step-item" id="step-3">
-                <span class="step-icon">📐</span>
-                <span class="step-label">3. Step-by-Step Logic & Error Detection</span>
+                <span class="step-label">3. Step-by-Step Verification</span>
                 <span class="step-status">Pending</span>
               </div>
               <div class="step-item" id="step-4">
-                <span class="step-icon">✍️</span>
-                <span class="step-label">4. Plotting Digital Red-Ink Annotations</span>
+                <span class="step-label">4. Margin Red-Pen Annotations</span>
                 <span class="step-status">Pending</span>
               </div>
-            </div>
-
-            <div class="progress-hint">
-              ⚡ Using low-latency Flash Vision. Large photos are auto-optimized.
             </div>
           </div>
         </div>
 
-        <!-- In-App Error Alert Banner -->
+        <!-- Error Banner -->
         <div class="error-banner" id="error-banner" style="display: none;">
-          <div class="error-icon">⚠️</div>
           <div class="error-content">
             <div class="error-title" id="error-title">Grading Request Failed</div>
             <div class="error-message" id="error-message">Error details go here.</div>
           </div>
           <div class="error-actions">
-            <button id="btn-error-retry" class="btn-primary-sm">🔄 Retry</button>
-            <button id="btn-error-offline" class="btn-secondary" style="display: none;">Use Ground-Truth</button>
-            <button id="btn-error-dismiss" class="btn-tool">✕</button>
+            <button type="button" id="btn-error-retry" class="nav-btn nav-btn-sm nav-btn-red">Retry</button>
+            <button type="button" id="btn-error-offline" class="nav-btn nav-btn-sm" style="display: none;">Use Demo Sheet</button>
+            <button type="button" id="btn-error-dismiss" class="nav-btn nav-btn-sm">✕</button>
           </div>
         </div>
 
-        <!-- The Worksheet with Canvas Overlay & Telemetry Bar Below -->
+        <!-- The Paper + Synchronized Margin Gutter Spread -->
         <div class="sheet-container-wrapper" id="sheet-container-wrapper" style="display: none;">
-          <div class="sheet-wrapper" id="sheet-wrapper">
-            <img id="sheet-image" src="" alt="Handwritten Worksheet">
-            <div class="annotation-overlay" id="annotation-overlay">
-              <!-- Dynamic Red/Green Marks & Badges injected here -->
+          <div class="graded-spread" id="graded-spread">
+            <div class="sheet-wrapper" id="sheet-wrapper">
+              <img id="sheet-image" src="" alt="Handwritten Worksheet">
+              <div class="annotation-overlay" id="annotation-overlay">
+                <!-- Subtle dashed boxes & check/cross ticks injected here -->
+              </div>
             </div>
-          </div>
 
-          <!-- Live Cost, Token & Model Telemetry Bar (Directly below Worksheet) -->
-          <div class="sheet-telemetry-bar" id="sheet-telemetry-bar">
-            <div class="telemetry-bar-pill">
-              <span class="pill-label">⚡ Active Model</span>
-              <span class="pill-val" id="bar-model">gemini-3.8-flash</span>
-            </div>
-            <div class="telemetry-bar-pill">
-              <span class="pill-label">🪙 Total Tokens</span>
-              <span class="pill-val highlight-blue" id="bar-tokens">1,030</span>
-              <span class="pill-sub" id="bar-tokens-detail">(582 prompt / 448 candidate)</span>
-            </div>
-            <div class="telemetry-bar-pill highlight-cost-pill">
-              <span class="pill-label">💵 Estimated Cost</span>
-              <span class="pill-val green" id="bar-cost">$0.000237 (~0.024¢)</span>
-              <span class="pill-sub">Free on AI Studio (≤15 RPM)</span>
-            </div>
-            <div class="telemetry-bar-pill">
-              <span class="pill-label">⏱️ Vision Latency</span>
-              <span class="pill-val" id="bar-latency">1.15s</span>
+            <div class="margin-col" id="margin-gutter" aria-label="Teacher margin notes">
+              <div class="margin-col-header">
+                <span>Teacher Margin Notes</span>
+                <span class="margin-col-hint">Click to focus</span>
+              </div>
+              <div class="margin-notes-track" id="margin-notes-track">
+                <!-- Collision-free aligned margin notes injected here -->
+              </div>
             </div>
           </div>
         </div>
 
+        <!-- Empty State -->
         <div class="empty-state" id="empty-state">
-          <div class="empty-icon">📝</div>
           <h3>No Worksheet Loaded</h3>
-          <p>Click on one of the sample sheets on the left, or upload a photo of a student's handwritten work to see live digital corrections and voice feedback.</p>
-          <button id="btn-empty-upload" class="btn-primary-highlight" style="margin-top: 16px;">
-            <span>📤</span> Upload Handwritten Worksheet
-          </button>
+          <p>Choose an assignment from the dropdown above or upload a photo of handwritten work to mark it.</p>
+          <button type="button" id="btn-empty-upload" class="nav-btn nav-btn-red" style="margin-top: 12px;">+ Upload Worksheet</button>
         </div>
+      </div>
+
+      <!-- Single Subtle Telemetry Footer Line -->
+      <div class="sheet-telemetry-bar" id="sheet-telemetry-bar" style="display: none;">
+        <span>⚡ <strong id="bar-model">gemini-2.0-flash</strong></span>
+        <span>·</span>
+        <span><strong id="bar-tokens">1,122</strong> tokens <span id="bar-tokens-detail">(612 in / 510 out)</span></span>
+        <span>·</span>
+        <span class="tel-cost"><strong id="bar-cost">$0.000265</strong></span>
+        <span>·</span>
+        <span><strong id="bar-latency">1.25s</strong></span>
       </div>
     </section>
 
-    <!-- Right Panel: Simple, Clean Evaluation & Paper-Aware Tutor (SmartLearners simplicity) -->
+    <!-- Right Panel: Focused Voice Tutor & Breakdown / Chat -->
     <aside class="sidebar-right">
       <div class="tutor-header">
-        <div class="tutor-avatar" id="tutor-avatar">🧑‍🏫</div>
-        <div class="tutor-meta">
-          <div class="tutor-name" id="tutor-name">Mrs. Davis</div>
-          <div class="tutor-role" id="tutor-role">AI Teacher & Exam Coach</div>
+        <div class="tutor-id">
+          <span class="tutor-avatar" id="tutor-avatar">👩‍🏫</span>
+          <div>
+            <div class="tutor-name" id="tutor-name">Mrs. Davis</div>
+            <div class="tutor-role">Voice Tutor &amp; Coach</div>
+          </div>
         </div>
         <div class="voice-badge">
           <span class="pulse-indicator" id="pulse-indicator"></span>
@@ -342,113 +233,116 @@
         </div>
       </div>
 
-      <!-- Compact Voice Persona / Language Selector -->
-      <div class="voice-selector-compact">
-        <span class="voice-compact-label">🗣️ Voice Tutor:</span>
-        <select id="voice-persona-select" class="voice-select-dropdown-sm">
+      <div class="voice-controls-block">
+        <select id="voice-persona-select" class="voice-select-dropdown-sm" aria-label="Voice tutor language and persona">
           <option value="en-female" selected>Mrs. Davis (English)</option>
           <option value="en-male">Coach Guy (English)</option>
           <option value="hi-male">श्री वर्मा (हिन्दी शिक्षक)</option>
           <option value="mr-female">सौ. कुलकर्णी (मराठी शिक्षिका)</option>
         </select>
-      </div>
 
-      <!-- Sound Bar & Audio Controls (Clean & Always Visible next to Voice Bar) -->
-      <div class="audio-control-bar" id="audio-control-bar">
-        <div class="audio-banner-left">
-          <div class="waveform-container" id="waveform-box">
-            <div class="waveform-bar"></div>
-            <div class="waveform-bar"></div>
-            <div class="waveform-bar"></div>
-            <div class="waveform-bar"></div>
-            <div class="waveform-bar"></div>
-            <div class="waveform-bar"></div>
-            <div class="waveform-bar"></div>
-            <div class="waveform-bar"></div>
+        <div class="audio-control-bar" id="audio-control-bar">
+          <div class="audio-banner-left">
+            <div class="waveform-container" id="waveform-box">
+              <div class="waveform-bar"></div>
+              <div class="waveform-bar"></div>
+              <div class="waveform-bar"></div>
+              <div class="waveform-bar"></div>
+              <div class="waveform-bar"></div>
+            </div>
+            <span class="audio-banner-title" id="audio-banner-title">Click a note or Listen below</span>
           </div>
-          <span class="audio-banner-title" id="audio-banner-title">Click 🔊 Listen on any question</span>
+          <div class="audio-btns">
+            <button type="button" id="btn-play-voice" class="nav-btn nav-btn-sm" title="Play full sheet walkthrough" disabled>▶ All</button>
+            <button type="button" id="btn-stop-voice" class="nav-btn nav-btn-sm" title="Stop audio" disabled>⏹</button>
+          </div>
         </div>
-        <button id="btn-stop-voice" class="btn-stop-compact" title="Stop Audio" disabled>
-          ⏹ Stop
-        </button>
       </div>
 
-      <!-- Clean Tab Switcher: Question Breakdown vs Paper-Aware Chat -->
+      <!-- Teacher Summary + Selected Question Focus -->
+      <div class="score-card-section" id="score-card-section" style="display: none;">
+        <div class="summary-meta">
+          <strong id="card-student-name">Alex Miller</strong>
+          <span class="muted">·</span>
+          <span id="card-subject">Math</span>
+          <span class="score-pill-inline" id="card-score">2 / 5</span>
+        </div>
+        <p class="score-summary" id="card-summary"></p>
+      </div>
+
+      <div class="selected-focus-card" id="selected-focus-card" style="display: none;">
+        <!-- Populated when a question is selected on paper or margin -->
+      </div>
+
+      <!-- Clean 2-Tab Switcher -->
       <div class="tutor-tab-switch">
-        <button class="tutor-tab-btn active" id="tab-btn-questions" data-target="tab-panel-questions">
-          📋 Question Breakdown
+        <button type="button" class="tutor-tab-btn active" id="tab-btn-questions" data-target="tab-panel-questions">
+          Questions
         </button>
-        <button class="tutor-tab-btn" id="tab-btn-chat" data-target="tab-panel-chat">
-          💬 Teacher Chat <span class="chat-count-dot" id="chat-count-dot" style="display: none;"></span>
+        <button type="button" class="tutor-tab-btn" id="tab-btn-chat" data-target="tab-panel-chat">
+          Teacher Chat <span class="chat-count-dot" id="chat-count-dot" style="display: none;"></span>
         </button>
       </div>
 
-      <!-- Tab 1: Question-wise Evaluation Breakdown (Simple like SmartLearners) -->
+      <!-- Tab 1: Question Breakdown -->
       <div class="tutor-tab-panel active" id="tab-panel-questions">
-        <div class="questions-panel-header">
-          <span class="panel-subtitle">Click <strong>🔊 Listen</strong> for question-wise voice explanation:</span>
-        </div>
         <div class="question-cards-list" id="question-cards-list">
-          <p class="empty-cards-placeholder">Select or upload an exam sheet to see question-wise marks and feedback.</p>
+          <p class="empty-cards-placeholder">Select a sheet to see question-by-question marks and audio feedback.</p>
         </div>
       </div>
 
-      <!-- Tab 2: Paper-Aware Teacher Chatbot -->
+      <!-- Tab 2: Paper-Aware Teacher Chat -->
       <div class="tutor-tab-panel" id="tab-panel-chat" style="display: none;">
-        <!-- Scrollable Chat Messages Container -->
         <div class="chat-messages-container" id="chat-messages">
           <div class="chat-msg teacher-msg">
-            <div class="msg-avatar">🧑‍🏫</div>
             <div class="msg-bubble">
-              <div class="msg-author">Mrs. Davis • AI Teacher</div>
-              <div class="msg-text">Hi! I've graded your exam paper. Ask me why you lost marks on any question, or click any problem in the Breakdown to hear my explanation!</div>
+              <div class="msg-author">Mrs. Davis</div>
+              <div class="msg-text">Ask me why any question was marked right or wrong, or click any margin note to hear my explanation.</div>
             </div>
           </div>
         </div>
 
-        <!-- Suggestion Chips for One-Click Inquiries -->
         <div class="chat-chips-scroll" id="chat-chips-scroll">
-          <button type="button" class="chip-btn" data-query="Why did I lose marks in Question 1?">❓ Why is Q1 wrong?</button>
-          <button type="button" class="chip-btn" data-query="Explain Question 2 step-by-step">📐 Explain Q2</button>
-          <button type="button" class="chip-btn" data-query="Why is Question 3 100% correct?">⭐ Why is Q3 right?</button>
-          <button type="button" class="chip-btn" data-query="How can I score full marks next time?">💡 Tips to improve</button>
+          <button type="button" class="chip-btn" data-query="Why did I lose marks in Question 1?">Why Q1?</button>
+          <button type="button" class="chip-btn" data-query="Explain Question 2 step-by-step">Explain Q2</button>
+          <button type="button" class="chip-btn" data-query="How can I score full marks next time?">Tips</button>
         </div>
 
-        <!-- Chat Input Group -->
         <div class="chat-input-area">
           <div class="chat-input-row">
-            <input type="text" id="talk-back-input" placeholder="Ask about Q1, Q2, marks or steps..." disabled>
-            <button id="btn-mic" class="btn-mic-sm" title="Speak question via Microphone" disabled>🎙️</button>
-            <button id="btn-send-question" class="btn-send-sm" title="Send question" disabled>➔</button>
+            <input type="text" id="talk-back-input" placeholder="Ask about any question…" disabled>
+            <button type="button" id="btn-mic" class="nav-btn nav-btn-sm" title="Speak question via Microphone" disabled>🎙️</button>
+            <button type="button" id="btn-send-question" class="nav-btn nav-btn-sm nav-btn-red" title="Send question" disabled>→</button>
           </div>
-          <div class="mic-status-text" id="mic-status">Press 🎙️ or type to ask about your exam paper</div>
+          <div class="mic-status-text" id="mic-status">Type or use microphone to ask about this sheet</div>
         </div>
       </div>
     </aside>
-
   </main>
 
   <!-- API Key Modal -->
   <div class="modal-backdrop" id="api-modal" style="display: none;">
     <div class="modal-card">
       <div class="modal-header">
-        <h3>Gemini API Key Settings</h3>
-        <button class="modal-close" id="btn-close-modal">✕</button>
+        <h3>Gemini API Key</h3>
+        <button type="button" class="nav-btn nav-btn-sm" id="btn-close-modal">✕</button>
       </div>
       <div class="modal-body">
-        <p>Enter your Google Gemini API Key to enable <strong>live multimodal vision & spatial grading</strong> for your own custom photos. Leave empty to use pre-computed demo mode on sample sheets.</p>
+        <p>Enter a Google Gemini API key for live multimodal grading on custom uploads. Leave empty to use Demo Mode on sample worksheets.</p>
         <div class="form-group">
           <label for="input-api-key">Gemini API Key</label>
-          <input type="password" id="input-api-key" placeholder="AIzaSy...">
+          <input type="password" id="input-api-key" placeholder="AIzaSy…">
         </div>
       </div>
       <div class="modal-footer">
-        <button class="btn-secondary" id="btn-clear-key">Use Demo Mode</button>
-        <button class="btn-primary" id="btn-save-key">Save & Connect</button>
+        <button type="button" class="nav-btn" id="btn-clear-key">Use Demo Mode</button>
+        <button type="button" class="nav-btn nav-btn-red" id="btn-save-key">Save &amp; Connect</button>
       </div>
     </div>
   </div>
 
-  <script src="/viewer.js"></script>
+  <script src="/assets/firebase-config.js?v=firebase2"></script>
+  <script src="/assets/firebase-client.js?v=firebase2"></script>
+  <script src="/viewer.js?v=firebase2"></script>
 </body>
 </html>

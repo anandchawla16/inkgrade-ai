@@ -6,12 +6,13 @@ import requests
 import urllib.parse
 import base64
 from typing import Optional, List, Dict, Any
-from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request
+from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request, Depends
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
 
 import grader
+import firebase_auth
 
 app = FastAPI(title="InkGrade AI - Real-Time Worksheet Grader & Voice Tutor")
 
@@ -23,6 +24,16 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+
+@app.middleware("http")
+async def disable_static_code_cache(request: Request, call_next):
+    """Prevent stale browser caching of HTML/JS/CSS assets."""
+    response = await call_next(request)
+    path = request.url.path.lower()
+    if path == "/" or path.endswith((".html", ".js", ".css")):
+        response.headers["Cache-Control"] = "no-store, must-revalidate"
+    return response
 
 BASE_DIR = os.path.dirname(os.path.abspath(__file__))
 TEST_SHEETS_DIR = os.path.join(BASE_DIR, "test_sheets")
@@ -77,8 +88,41 @@ def get_app_config():
         model = "gemini-flash-latest"
     return {
         "has_server_key": has_key,
-        "model": model
+        "model": model,
+        "firebase": firebase_auth.get_admin_status(),
     }
+
+
+@app.get("/api/firebase-config")
+def get_firebase_client_config():
+    """Returns public Firebase Web SDK configuration loaded from environment variables."""
+    cfg = firebase_auth.get_public_web_config()
+    return {
+        "configured": firebase_auth.is_web_config_complete(cfg),
+        "config": cfg,
+    }
+
+
+@app.get("/api/auth/me")
+def get_authenticated_user(
+    request: Request,
+    user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
+):
+    """Verifies the Firebase Bearer ID token (when provided) and returns user identity."""
+    status_info = firebase_auth.get_admin_status()
+    if user:
+        return {"authenticated": True, "mode": "firebase", "user": user, **status_info}
+
+    # If client passed a token while Admin SDK is unconfigured, let caller know cleanly
+    has_bearer = bool((request.headers.get("Authorization") or "").lower().startswith("bearer "))
+    if has_bearer and not status_info["admin_enabled"]:
+        return {
+            "authenticated": False,
+            "mode": "unverified_client_only",
+            "user": None,
+            **status_info,
+        }
+    return {"authenticated": False, "mode": "demo", "user": None, **status_info}
 
 @app.get("/api/diagnose")
 def diagnose_gemini(request: Request, key: Optional[str] = None):
@@ -173,7 +217,8 @@ async def grade_worksheet(
     question_paper: Optional[UploadFile] = File(None),
     question_paper_text: Optional[str] = Form(None),
     api_key: Optional[str] = Form(None),
-    force_regrade: Optional[bool] = Form(False)
+    force_regrade: Optional[bool] = Form(False),
+    user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
 ):
     """
     Grades a handwritten worksheet or multi-page exam:
@@ -510,7 +555,10 @@ def get_paper_grounded_reply(query: str, context: dict, lang: str = "en", chat_h
     return f"I'm here to help you review your {subject} paper ({overall_score}). You can ask me why any question is right or wrong, how to solve it, or how to get full marks!"
 
 @app.post("/api/ask-teacher")
-async def ask_teacher(req: QuestionRequest):
+async def ask_teacher(
+    req: QuestionRequest,
+    user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
+):
     """
     Conversational voice agent follow-up:
     Allows student to speak back to the teacher (e.g., 'Why did I get question 2 wrong?')

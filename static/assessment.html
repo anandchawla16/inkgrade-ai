@@ -41,6 +41,10 @@
             <span class="small muted">or let InkGrade read them from the question paper →</span>
           </div>
         </div>
+        <div class="card">
+          <div class="card-head"><span style="font-weight:600">Saved assessments</span><span class="tiny muted">Click to open or edit marks</span></div>
+          <div id="savedAssessments" class="stack gap-8" style="padding:14px 18px"><span class="small muted">Loading saved assessments…</span></div>
+        </div>
       </section>
 
       <aside class="side stack gap-16" aria-label="Upload" style="flex-basis:360px">
@@ -58,7 +62,7 @@
           </label>
           <div id="fileList" class="stack gap-6"></div>
           <span class="tiny" style="color:#C9CEE0;line-height:1.6">Student names are read from each sheet. Any we can't read, you'll confirm on the next screen.</span>
-          <a href="results.html" id="markBtn" class="btn btn-red btn-lg">Mark pages →</a>
+          <button type="button" id="markBtn" class="btn btn-red btn-lg">Mark pages →</button>
         </div>
       </aside>
     </div>
@@ -70,6 +74,8 @@
     <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
   </div>
 </footer>
-<script src="assets/app.js"></script>
+<script src="assets/firebase-config.js?v=firebase2"></script>
+<script src="assets/firebase-client.js?v=firebase2"></script>
+<script src="assets/app.js?v=firebase2"></script>
 </body>
 </html>
