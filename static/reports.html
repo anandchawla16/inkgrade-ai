@@ -18,7 +18,7 @@
       <a href="assessment.html">Assessments</a>
       <a href="reports.html" aria-current="page">Reports</a>
     </nav>
-    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">RS</button>
+    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">?</button>
   </div>
 </header>
 <main class="page">
@@ -71,9 +71,9 @@
             <p class="soft" id="aiDetail">The most common error (18 students) is adding numerators and denominators straight across. The same habit shows up in subtraction, and in division as forgetting to flip the second fraction. Word problems are weak mainly because students can't pick the operation, not because of arithmetic.</p>
           </div>
           <div class="stack gap-14 small" style="flex:1 1 280px">
-            <div><div class="label" style="color:#C9CEE0;margin-bottom:6px">Reteach first</div><ol style="margin:0;padding-left:20px;line-height:1.8"><li>Common denominators (add &amp; subtract)</li><li>Invert-and-multiply for division</li><li>Choosing the operation in word problems</li></ol></div>
-            <div><div class="label" style="color:#C9CEE0;margin-bottom:6px">Small group</div><span>Alex, Aarav, Ishaan, Meera, Rohan — below 40% on unlike fractions</span></div>
-            <div><div class="label" style="color:#C9CEE0;margin-bottom:6px">Ready to stretch</div><span>Diya, Kabir — try mixed-number word problems</span></div>
+            <div><div class="label" style="color:#C9CEE0;margin-bottom:6px">Reteach first</div><ol id="aiReteachList" style="margin:0;padding-left:20px;line-height:1.8"><li>Loading weakest topics…</li></ol></div>
+            <div><div class="label" style="color:#C9CEE0;margin-bottom:6px">Small group</div><span id="aiSmallGroup">—</span></div>
+            <div><div class="label" style="color:#C9CEE0;margin-bottom:6px">Ready to stretch</div><span id="aiStretchGroup">—</span></div>
           </div>
         </div>
         <p class="tiny" style="color:#C9CEE0;margin-top:18px">Generated from marked sheets. Check before sharing with parents.</p>

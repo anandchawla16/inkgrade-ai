@@ -616,6 +616,7 @@
 
     var resetBtn = $('#resetRosterBtn');
     if (resetBtn) {
+      resetBtn.hidden = !(cls.isDemo || DEFAULT_STUDENTS[id]);
       resetBtn.addEventListener('click', async function () {
         var defaultList = (DEFAULT_STUDENTS[id] || DEFAULT_STUDENTS['demo-7b']).map(function (s) { return Object.assign({}, s); });
         await persistRoster(defaultList);
@@ -775,7 +776,7 @@
           : '<span></span>';
         return '<div class="q-row"><span class="qn">Q' + (i + 1) + '</span>' +
           '<label class="sr-only" for="qm' + i + '">Marks for Q' + (i + 1) + '</label><input id="qm' + i + '" data-i="' + i + '" data-k="marks" class="input" type="number" min="0" value="' + q.marks + '" style="min-height:40px;width:70px">' +
-          '<label class="sr-only" for="qt' + i + '">Topic for Q' + (i + 1) + '</label><input id="qt' + i + '" list="topicSuggestions" data-i="' + i + '" data-k="topic" class="input tag" value="' + esc(q.topic) + '" placeholder="Type Maths or English topic…" style="min-height:40px;width:100%">' +
+          '<label class="sr-only" for="qt' + i + '">Topic for Q' + (i + 1) + '</label><input id="qt' + i + '" list="topicSuggestions" data-i="' + i + '" data-k="topic" class="input tag" value="' + esc(q.topic) + '" placeholder="Optional — auto-detect if blank" style="min-height:40px;width:100%">' +
           delBtn + '</div>';
       }).join('');
     }
@@ -785,6 +786,13 @@
       qs.splice(+b.dataset.delQ, 1);
       renderQs();
     });
+    var clearTopicsBtn = $('#clearTopicsBtn');
+    if (clearTopicsBtn) {
+      clearTopicsBtn.addEventListener('click', function () {
+        qs = qs.map(function (q) { return { marks: q.marks, topic: '' }; });
+        renderQs();
+      });
+    }
     function renderFiles() {
       $('#fileList').innerHTML = files.length
         ? files.map(function (f) { return '<span class="file-row"><span>' + esc(f.name) + '</span><span style="color:#C9CEE0">' + (f.pages || 1) + ((f.pages || 1) === 1 ? ' page' : ' pages') + '</span></span>'; }).join('')
@@ -864,6 +872,10 @@
       var unnamedList = [];
 
       if (uploadedFiles.length > 0) {
+        var autoTopicsMode = qs.every(function (q) { return !String(q.topic || '').trim(); });
+        var collected = [];
+        var maxAnnsCount = 0;
+
         for (var fi = 0; fi < uploadedFiles.length; fi++) {
           var item = uploadedFiles[fi];
           if (markBtn) markBtn.textContent = 'Marking ' + (fi + 1) + ' / ' + uploadedFiles.length + '…';
@@ -904,20 +916,40 @@
             submissionIdsByStudent[matchedName] = subId;
 
             var anns = Array.isArray(graded.annotations) ? graded.annotations : [];
-            var marks = [];
-            for (var qi = 0; qi < qLen; qi++) {
-              if (anns[qi]) {
-                marks.push(anns[qi].status === 'correct' ? 'v' : 'x');
-              } else {
-                marks.push(graded.api_key_needed ? '?' : 'v');
-              }
-            }
-            realRows.push({ student: matchedName, marks: marks, submissionId: subId, status: graded.overall_score || '' });
+            if (anns.length > maxAnnsCount) maxAnnsCount = anns.length;
+            collected.push({ matchedName: matchedName, subId: subId, graded: graded, anns: anns });
           } catch (gradeErr) {
             var fallbackName = (stuList[fi] && stuList[fi].name) || item.name;
-            realRows.push({ student: fallbackName, marks: new Array(qLen).fill('?'), status: 'Error' });
+            collected.push({ matchedName: fallbackName, subId: '', graded: { overall_score: 'Error', api_key_needed: true }, anns: [] });
           }
         }
+
+        if (autoTopicsMode && maxAnnsCount > 0) {
+          qLen = maxAnnsCount;
+          qs = qs.slice(0, maxAnnsCount);
+          while (qs.length < maxAnnsCount) qs.push({ marks: 1, topic: '' });
+        }
+
+        collected.forEach(function (entry) {
+          var marks = [];
+          for (var qi = 0; qi < qLen; qi++) {
+            var ann = entry.anns[qi];
+            if (ann) {
+              if (qs[qi] && !String(qs[qi].topic || '').trim() && ann.topic) {
+                qs[qi].topic = String(ann.topic).trim();
+              }
+              marks.push(ann.status === 'correct' ? 'v' : 'x');
+            } else {
+              marks.push(entry.graded.api_key_needed ? '?' : 'x');
+            }
+          }
+          realRows.push({
+            student: entry.matchedName,
+            marks: marks,
+            submissionId: entry.subId,
+            status: entry.graded.overall_score || ''
+          });
+        });
       } else {
         realRows = (stuList.length ? stuList : DEFAULT_STUDENTS['demo-7b']).map(function (s, idx) {
           var base = DEFAULT_RESULTS_ROWS[idx] ? DEFAULT_RESULTS_ROWS[idx].slice(1) : [];
@@ -1251,7 +1283,7 @@
       if ($('#kpiMarked')) $('#kpiMarked').textContent = String(totalSheets);
       if ($('#kpiMastery')) $('#kpiMastery').textContent = masteryPct + '%';
       if ($('#kpiWeakest')) $('#kpiWeakest').textContent = weakest;
-      if ($('#kpiSupport')) $('#kpiSupport').innerHTML = needSupport.length + ' <span style="font-size:18px">students</span>';
+      if ($('#kpiSupport')) $('#kpiSupport').innerHTML = needSupport.length + ' <span style="font-size:18px">student' + (needSupport.length === 1 ? '' : 's') + '</span>';
 
       $('#topics').innerHTML = topicList.map(function (t) {
         return '<div class="stack gap-6"><div class="row between small"><span>' + esc(t[0]) + '</span><span style="font-weight:600">' + t[1] + '%</span></div>' +
@@ -1276,6 +1308,27 @@
         $('#aiDetail').textContent = needSupport.length
           ? ('Students needing targeted reteach (<60%): ' + needSupport.join(', ') + '.')
           : 'All tracked students are at or above 60% mastery across saved assessments.';
+      }
+      var weakTopics = topicList.slice(-3).reverse();
+      if ($('#aiReteachList')) {
+        $('#aiReteachList').innerHTML = weakTopics.length
+          ? weakTopics.map(function (t) { return '<li>' + esc(t[0]) + ' (' + t[1] + '%)</li>'; }).join('')
+          : '<li>No weak topics flagged yet</li>';
+      }
+      if ($('#aiSmallGroup')) {
+        $('#aiSmallGroup').textContent = needSupport.length
+          ? (needSupport.join(', ') + ' — below 60% overall')
+          : 'None — all tracked students at or above 60%';
+      }
+      var stretchGroup = stuNames.filter(function (sName) {
+        var ok = 0, tot = 0;
+        Object.keys(studentStats[sName]).forEach(function (t) { ok += studentStats[sName][t].ok; tot += studentStats[sName][t].total; });
+        return tot > 0 && (ok / tot) >= 0.8;
+      });
+      if ($('#aiStretchGroup')) {
+        $('#aiStretchGroup').textContent = stretchGroup.length
+          ? (stretchGroup.join(', ') + ' — 80%+ mastery')
+          : 'No students at 80%+ yet';
       }
     }
 
@@ -1464,6 +1517,44 @@
       }
     }
 
+    function renderTopicTrends() {
+      var box = $('#parentTopicTrendsList');
+      if (!box) return;
+      var filterId = ($('#historyChildFilter') && $('#historyChildFilter').value) || 'all';
+      var parentSubs = (submissions || []).filter(function (s) {
+        if (s.portal !== 'parent' && !s.childId) return false;
+        if (filterId !== 'all' && s.childId !== filterId) return false;
+        return true;
+      });
+      var stats = {};
+      parentSubs.forEach(function (s) {
+        var anns = Array.isArray(s.annotations) ? s.annotations : [];
+        anns.forEach(function (a) {
+          var topic = String(a.topic || '').trim() || String(s.subject || '').trim() || 'General';
+          if (!stats[topic]) stats[topic] = { ok: 0, total: 0 };
+          stats[topic].total++;
+          if (a.status === 'correct') stats[topic].ok++;
+        });
+      });
+      var entries = Object.keys(stats).map(function (t) {
+        var st = stats[t];
+        var pct = st.total ? Math.round((st.ok / st.total) * 100) : 0;
+        return { topic: t, pct: pct, ok: st.ok, total: st.total };
+      }).sort(function (a, b) { return a.pct - b.pct; });
+
+      if (!entries.length) {
+        box.innerHTML = '<span class="small muted">Upload worksheets (even without entering a topic) to build your child\'s weak-topic trend.</span>';
+        return;
+      }
+      if ($('#parentTopicTrendsSub')) {
+        $('#parentTopicTrendsSub').textContent = 'Weakest: ' + entries[0].topic + ' (' + entries[0].pct + '%)';
+      }
+      box.innerHTML = entries.map(function (item) {
+        return '<div class="stack gap-6"><div class="row between small"><span>' + esc(item.topic) + ' <span class="tiny muted">(' + item.ok + '/' + item.total + ' Qs)</span></span><span style="font-weight:600">' + item.pct + '%</span></div>' +
+          '<div class="bar"><span class="' + (item.pct < 60 ? 'low' : '') + '" style="width:' + item.pct + '%"></span></div></div>';
+      }).join('');
+    }
+
     function renderHistory() {
       var filterId = ($('#historyChildFilter') && $('#historyChildFilter').value) || 'all';
       var parentSubs = (submissions || []).filter(function (s) {
@@ -1471,12 +1562,16 @@
         if (filterId !== 'all' && s.childId !== filterId) return false;
         return true;
       });
+      renderTopicTrends();
       if (!$('#parentHistoryList')) return;
       $('#parentHistoryList').innerHTML = parentSubs.length ? parentSubs.map(function (s) {
+        var topicsHtml = (Array.isArray(s.detected_topics) && s.detected_topics.length)
+          ? ('<span class="tiny muted">· ' + esc(s.detected_topics.slice(0, 3).join(', ')) + '</span>') : '';
         return '<div class="card-pad row between center gap-12" style="border-bottom:1px solid var(--rule)">' +
           '<div class="stack gap-4">' +
           '<div class="row gap-8 center"><strong>' + esc(s.childName || s.student_name || 'Child') + '</strong>' +
           (s.subject ? '<span class="tiny muted">· ' + esc(s.subject) + '</span>' : '') +
+          topicsHtml +
           '<span class="pill-tag red" style="font-size:10px">' + esc(s.overall_score || 'Marked') + '</span></div>' +
           '<span class="tiny muted">' + esc((s.summary || '').slice(0, 120)) + '</span>' +
           '</div>' +
@@ -1495,6 +1590,30 @@
       if ($('#pResTitle')) $('#pResTitle').textContent = sub.subject || 'Graded Worksheet';
       if ($('#pResScore')) $('#pResScore').textContent = sub.overall_score || '';
       if ($('#pResSummary')) $('#pResSummary').textContent = sub.summary || '';
+      var hdrNote = $('#pResHeaderNote');
+      if (hdrNote) {
+        var hdrName = String(sub.header_student_name || '').trim();
+        var selChild = String(sub.childName || '').trim();
+        if (hdrName && selChild && hdrName.toLowerCase() !== selChild.toLowerCase() && hdrName.toLowerCase() !== 'student exam') {
+          hdrNote.textContent = 'Sheet header written as "' + hdrName + '" · Saved under ' + selChild;
+          hdrNote.hidden = false;
+        } else {
+          hdrNote.hidden = true;
+        }
+      }
+      var topicsEl = $('#pResTopics');
+      if (topicsEl) {
+        var topicsList = Array.isArray(sub.detected_topics) && sub.detected_topics.length ? sub.detected_topics
+          : Array.from(new Set((sub.annotations || []).map(function (a) { return a.topic; }).filter(Boolean)));
+        if (topicsList.length) {
+          topicsEl.innerHTML = topicsList.map(function (t) {
+            return '<span class="pill-tag" style="font-size:10px;padding:2px 8px">' + esc(t) + '</span>';
+          }).join('');
+          topicsEl.hidden = false;
+        } else {
+          topicsEl.hidden = true;
+        }
+      }
       var imgEl = $('#pResImg');
       if (imgEl) {
         imgEl.onerror = function () {
@@ -1615,6 +1734,7 @@
           var formData = new FormData();
           formData.append('files', ansFile);
           formData.append('portal', 'parent');
+          formData.append('student_name_hint', childObj.name);
           var qpFile = $('#parentQpFile') && $('#parentQpFile').files && $('#parentQpFile').files[0];
           if (qpFile) formData.append('question_paper', qpFile);
 
@@ -1626,6 +1746,7 @@
           if (!gradeRes.ok) throw new Error((graded && graded.detail) || 'Failed to grade worksheet.');
 
           var subjectInput = ($('#parentSubjectInput') && $('#parentSubjectInput').value || '').trim();
+          var autoSubject = subjectInput || graded.subject || (Array.isArray(graded.detected_topics) && graded.detected_topics[0]) || 'Worksheet';
           var subPayload = Object.assign({}, graded, {
             id: 'psub_' + Date.now().toString(36),
             portal: 'parent',
@@ -1633,8 +1754,10 @@
             childName: childObj.name,
             childGrade: childObj.grade || '',
             student_name: childObj.name,
-            subject: subjectInput || graded.subject || 'Worksheet',
-            title: childObj.name + ' — ' + (subjectInput || graded.subject || ansFile.name),
+            header_student_name: graded.header_student_name || graded.student_name || '',
+            detected_topics: graded.detected_topics || [],
+            subject: autoSubject,
+            title: childObj.name + ' — ' + autoSubject,
             preview_data_url: previewUrl || '',
             createdAt: Date.now()
           });
@@ -1642,20 +1765,20 @@
             subPayload.pages[0].preview_data_url = previewUrl;
           }
 
+          submissions.unshift(subPayload);
+          showActiveResult(subPayload);
+          renderHistory();
+          $('#parentAnsFile').value = '';
+          if ($('#parentAnsName')) $('#parentAnsName').textContent = 'Drop or choose answer sheet';
+          if ($('#parentQpFile')) $('#parentQpFile').value = '';
+          if ($('#parentQpName')) $('#parentQpName').textContent = '+ Attach question paper (PDF or Image)';
+
           await fb.saveSubmission(subPayload);
           if (!graded.api_key_needed) {
             var nextUsage = await fb.incrementMonthlyUsage();
             if (nextUsage) usage = nextUsage;
           }
           updateQuotaUi();
-
-          submissions = await fb.loadSubmissions() || [];
-          renderHistory();
-          showActiveResult(subPayload);
-          $('#parentAnsFile').value = '';
-          if ($('#parentAnsName')) $('#parentAnsName').textContent = 'Drop or choose answer sheet';
-          if ($('#parentQpFile')) $('#parentQpFile').value = '';
-          if ($('#parentQpName')) $('#parentQpName').textContent = '+ Attach question paper (PDF or Image)';
         } catch (err) {
           errEl.textContent = err.message || 'Worksheet grading failed.';
           errEl.hidden = false;

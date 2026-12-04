@@ -367,6 +367,7 @@ async def grade_worksheet(
     api_key: Optional[str] = Form(None),
     force_regrade: Optional[bool] = Form(False),
     portal: Optional[str] = Form(None),
+    student_name_hint: Optional[str] = Form(None),
     user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
 ):
     """
@@ -386,6 +387,8 @@ async def grade_worksheet(
         question_paper_text = None
     if not isinstance(portal, str):
         portal = None
+    if not isinstance(student_name_hint, str):
+        student_name_hint = None
     if not (hasattr(question_paper, "filename") and question_paper.filename):
         question_paper = None
     if not (hasattr(file, "filename") and file.filename):
@@ -500,7 +503,8 @@ async def grade_worksheet(
                     saved_path,
                     api_key=effective_key,
                     question_paper_path=saved_qp_path,
-                    question_paper_text=question_paper_text
+                    question_paper_text=question_paper_text,
+                    student_name_hint=student_name_hint,
                 )
 
             # Tag annotations with page_number
@@ -536,9 +540,24 @@ async def grade_worksheet(
         if len(pages) == 1 and "summary" in page_data:
             summary = page_data["summary"]
 
+        detected_topics: List[str] = []
+        seen_topics = set()
+        for t in (page_data.get("detected_topics") or []):
+            t_clean = str(t or "").strip()
+            if t_clean and t_clean.lower() not in seen_topics:
+                seen_topics.add(t_clean.lower())
+                detected_topics.append(t_clean)
+        for ann in all_annotations:
+            t_clean = str(ann.get("topic") or "").strip()
+            if t_clean and t_clean.lower() not in seen_topics:
+                seen_topics.add(t_clean.lower())
+                detected_topics.append(t_clean)
+
         result = {
             "student_name": page_data.get("student_name", "Student"),
+            "header_student_name": page_data.get("header_student_name") or page_data.get("student_name", ""),
             "subject": page_data.get("subject", "math"),
+            "detected_topics": detected_topics,
             "overall_score": overall_score_str,
             "api_key_needed": (page_data.get("overall_score") == "API Key Needed"),
             "summary": summary,

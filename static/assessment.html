@@ -18,7 +18,7 @@
       <a href="assessment.html" aria-current="page">Assessments</a>
       <a href="reports.html">Reports</a>
     </nav>
-    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">RS</button>
+    <button type="button" class="avatar" aria-label="Account" title="Sign out" onclick="location.href='index.html'">?</button>
   </div>
 </header>
 <main class="page">
@@ -38,7 +38,8 @@
           <div id="questions"></div>
           <div class="row gap-12 center" style="padding:12px 18px">
             <button type="button" id="addQ" class="btn">＋ Add question</button>
-            <span class="small muted">or let InkGrade read them from the question paper →</span>
+            <button type="button" id="clearTopicsBtn" class="btn btn-link small">Clear topics (auto-detect)</button>
+            <span class="small muted">or leave blank — Gemini detects topics from uploaded sheets →</span>
           </div>
         </div>
         <div class="card">

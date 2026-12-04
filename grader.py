@@ -538,7 +538,8 @@ def analyze_worksheet(
     image_path: str,
     api_key: str = None,
     question_paper_path: str = None,
-    question_paper_text: str = None
+    question_paper_text: str = None,
+    student_name_hint: str = None,
 ) -> dict:
     """
     Grades a handwritten worksheet image using Gemini Vision with spatial bounding boxes.
@@ -636,29 +637,45 @@ def analyze_worksheet(
             - Verify all arithmetic, algebraic steps, geometric theorems, and grammar step-by-step.
             """
 
+        name_hint_block = ""
+        if student_name_hint and str(student_name_hint).strip():
+            clean_hint = str(student_name_hint).strip()
+            name_hint_block = f"""
+        STUDENT IDENTITY CONTEXT:
+        - This sheet was uploaded under the student/child profile named "{clean_hint}".
+        - Extract any name explicitly handwritten in the top header into 'header_student_name'.
+        - Use "{clean_hint}" in 'summary' and 'voice_script' unless the handwritten header clearly belongs to someone else; if blank on paper, set 'student_name' to "{clean_hint}".
+            """
+
         prompt = f"""
         You are an expert, encouraging school teacher grading this handwritten student worksheet.
         {qp_instructions}
+        {name_hint_block}
         
         Carefully examine the student's handwritten work in the image:
         
-        1. OCR / HANDWRITING EXTRACTION:
+        1. HEADER, SUBJECT & TOPIC AUTO-DETECTION:
+           - Extract any handwritten name at the top into 'header_student_name' and 'student_name'.
+           - Auto-detect the overall 'subject' (e.g. "Mathematics", "English", "Science") and populate 'detected_topics' with concise topic tags covered in the worksheet.
+           - For EVERY question annotation, populate 'topic' with a short, specific concept label (e.g. "Adding unlike fractions", "Linear equations", "Irregular past tense verbs", "Subject-verb agreement", "Homophones").
+        
+        2. OCR / HANDWRITING EXTRACTION:
            For each question, accurately extract the EXACT handwritten text, numbers, and symbols written by the student line-by-line into 'extracted_text'.
            Record the student's final written answer in 'student_answer'.
            Record the true mathematically/grammatically correct answer in 'expected_answer'.
         
-        2. STEP-BY-STEP MATHEMATICAL & GRAMMATICAL VERIFICATION:
+        3. STEP-BY-STEP MATHEMATICAL & GRAMMATICAL VERIFICATION:
            - Verify arithmetic and algebraic manipulation with extreme care.
            - Check equations line by line. If a sign or coefficient is flipped, isolate that exact step in 'error_step'.
            - For geometry proofs: check given conditions, congruence rules (SSS, SAS, ASA, RHS), and corresponding parts (CPCT).
            - Never mark correct arithmetic as incorrect!
         
-        3. BOUNDING BOXES:
+        4. BOUNDING BOXES:
            Detect the exact bounding box [ymin, xmin, ymax, xmax] normalized from 0 to 1000 on the image:
            - If correct, place the box around the question and correct answer.
            - If incorrect, place the box directly around the erroneous line/step.
         
-        4. TEACHER FEEDBACK:
+        5. TEACHER FEEDBACK:
            - 'teacher_note': Short red-pen note under 12 words to write on paper.
            - 'spoken_explanation': Empathetic spoken explanation (2-3 sentences).
            - 'voice_script': Full spoken review of the entire worksheet (3-5 sentences).
@@ -705,7 +722,7 @@ def analyze_worksheet(
             executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
             try:
                 print(f"Calling Gemini API with model: {model} (api_version={api_ver}, timeout=15s)...", flush=True)
-                http_opts = types.HttpOptions(timeout=15000, api_version=api_ver)
+                http_opts = types.HttpOptions(timeout=22000, api_version=api_ver)
                 client = genai.Client(api_key=effective_api_key, http_options=http_opts)
 
                 def _invoke_api():
@@ -718,7 +735,12 @@ def analyze_worksheet(
                                 "type": "OBJECT",
                                 "properties": {
                                     "student_name": {"type": "STRING"},
+                                    "header_student_name": {"type": "STRING"},
                                     "subject": {"type": "STRING"},
+                                    "detected_topics": {
+                                        "type": "ARRAY",
+                                        "items": {"type": "STRING"}
+                                    },
                                     "overall_score": {"type": "STRING"},
                                     "summary": {"type": "STRING"},
                                     "voice_script": {"type": "STRING"},
@@ -728,6 +750,7 @@ def analyze_worksheet(
                                             "type": "OBJECT",
                                             "properties": {
                                                 "question_number": {"type": "INTEGER"},
+                                                "topic": {"type": "STRING", "description": "Concise topic tag for this question"},
                                                 "extracted_text": {"type": "STRING", "description": "Exact OCR transcript of handwriting"},
                                                 "student_answer": {"type": "STRING", "description": "Student final answer"},
                                                 "expected_answer": {"type": "STRING", "description": "Expected correct answer"},
@@ -741,18 +764,18 @@ def analyze_worksheet(
                                                 "teacher_note": {"type": "STRING"},
                                                 "spoken_explanation": {"type": "STRING"}
                                             },
-                                            "required": ["question_number", "extracted_text", "status", "box_2d", "teacher_note", "spoken_explanation"]
+                                            "required": ["question_number", "topic", "extracted_text", "status", "box_2d", "teacher_note", "spoken_explanation"]
                                         }
                                     }
                                 },
-                                "required": ["student_name", "subject", "overall_score", "summary", "voice_script", "annotations"]
+                                "required": ["student_name", "subject", "detected_topics", "overall_score", "summary", "voice_script", "annotations"]
                             }
                         )
                     )
 
                 start_call = time.time()
                 future = executor.submit(_invoke_api)
-                response = future.result(timeout=15.0)
+                response = future.result(timeout=22.0)
                 call_latency = round(time.time() - start_call, 2)
                 executor.shutdown(wait=False, cancel_futures=True)
 

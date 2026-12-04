@@ -12,12 +12,10 @@
 <body data-page="parents">
 <header class="app-header">
   <div class="wrap">
-    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
+    <a href="parents.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
     <nav class="nav" aria-label="App">
       <a href="parents.html" aria-current="page">Parents</a>
-      <a href="classes.html">Classes</a>
-      <a href="assessment.html">Assessments</a>
-      <a href="reports.html">Reports</a>
+      <a href="demo.html">Live Demo</a>
     </nav>
     <button type="button" class="avatar" aria-label="Account" title="Sign in">?</button>
   </div>
@@ -69,8 +67,8 @@
               </select>
             </div>
             <div class="field">
-              <label for="parentSubjectInput">Subject / Topic</label>
-              <input id="parentSubjectInput" class="input" placeholder="e.g. Fractions, Algebra, Science">
+              <label for="parentSubjectInput">Subject / Topic <span class="tiny muted">(Optional — auto-detected if blank)</span></label>
+              <input id="parentSubjectInput" class="input" placeholder="Leave blank to auto-detect, or e.g. Fractions">
             </div>
             <div class="field">
               <label>Answer Sheet Photo or PDF *</label>
@@ -118,7 +116,9 @@
               <div class="stack gap-12" style="flex:1 1 280px">
                 <div class="card-navy card-pad stack gap-8">
                   <span class="label" style="color:#C9CEE0">Teacher Summary</span>
+                  <div id="pResHeaderNote" class="tiny" style="color:#F2A497" hidden></div>
                   <p id="pResSummary" class="small" style="line-height:1.6;color:#FFFDF7"></p>
+                  <div id="pResTopics" class="row gap-6" style="padding-top:4px" hidden></div>
                 </div>
                 <div class="stack gap-8">
                   <div class="row between center">
@@ -147,6 +147,16 @@
               </form>
               <div id="parentAskReply" class="card card-pad small" style="background:var(--paper);line-height:1.6" hidden></div>
             </div>
+          </div>
+        </div>
+
+        <div class="card stack" id="parentTopicTrendsCard">
+          <div class="card-head">
+            <h2 class="serif" style="font-size:26px">Topic Mastery &amp; Weak Areas</h2>
+            <span class="tiny muted" id="parentTopicTrendsSub">Auto-tracked across graded sheets</span>
+          </div>
+          <div id="parentTopicTrendsList" class="card-pad stack gap-12">
+            <span class="small muted">Upload worksheets (even without entering a topic) to build your child's weak-topic trend.</span>
           </div>
         </div>
 

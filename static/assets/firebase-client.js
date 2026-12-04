@@ -468,6 +468,8 @@
       childId: submission.childId || '',
       childName: submission.childName || '',
       childGrade: submission.childGrade || '',
+      header_student_name: submission.header_student_name || '',
+      detected_topics: submission.detected_topics || [],
       question_paper_filename: submission.question_paper_filename || '',
       pages: submission.pages || [],
       annotations: submission.annotations || [],
@@ -667,9 +669,51 @@
     return base.slice(0, 2).toUpperCase();
   }
 
-  function syncRoleNavLinks(user) {
+  function syncRoleNavLinks(user, role) {
     var appNav = document.querySelector('.app-header .nav');
-    if (appNav) {
+    if (!appNav) return;
+    var isParent = String(role || '').toLowerCase() === 'parent';
+
+    var brandLogo = document.querySelector('.app-header .logo');
+    if (brandLogo) {
+      brandLogo.setAttribute('href', isParent ? 'parents.html' : 'classes.html');
+    }
+
+    var teacherHrefs = ['classes.html', 'students.html', 'assessment.html', 'results.html', 'reports.html'];
+    if (isParent) {
+      teacherHrefs.forEach(function (href) {
+        var el = appNav.querySelector('a[href="' + href + '"]');
+        if (el) el.remove();
+      });
+      if (!appNav.querySelector('a[href="parents.html"]')) {
+        var pOnly = document.createElement('a');
+        pOnly.href = 'parents.html';
+        pOnly.textContent = 'Parents';
+        if (location.pathname.endsWith('parents.html')) pOnly.setAttribute('aria-current', 'page');
+        appNav.insertBefore(pOnly, appNav.firstChild);
+      }
+      if (!appNav.querySelector('a[href="demo.html"]')) {
+        var dLink = document.createElement('a');
+        dLink.href = 'demo.html';
+        dLink.textContent = 'Live Demo';
+        appNav.appendChild(dLink);
+      }
+    } else {
+      if (user) {
+        [
+          ['classes.html', 'Classes'],
+          ['assessment.html', 'Assessments'],
+          ['reports.html', 'Reports']
+        ].forEach(function (pair) {
+          if (!appNav.querySelector('a[href="' + pair[0] + '"]')) {
+            var tLink = document.createElement('a');
+            tLink.href = pair[0];
+            tLink.textContent = pair[1];
+            if (location.pathname.endsWith(pair[0])) tLink.setAttribute('aria-current', 'page');
+            appNav.insertBefore(tLink, appNav.querySelector('a[href="parents.html"]') || null);
+          }
+        });
+      }
       if (!appNav.querySelector('a[href="parents.html"]')) {
         var pLink = document.createElement('a');
         pLink.href = 'parents.html';
@@ -677,24 +721,32 @@
         if (location.pathname.endsWith('parents.html')) pLink.setAttribute('aria-current', 'page');
         appNav.appendChild(pLink);
       }
-      var existingAdmin = appNav.querySelector('a[href="admin.html"]');
-      if (isSuperAdmin(user)) {
-        if (!existingAdmin) {
-          var aLink = document.createElement('a');
-          aLink.href = 'admin.html';
-          aLink.textContent = 'Super Admin';
-          if (location.pathname.endsWith('admin.html')) aLink.setAttribute('aria-current', 'page');
-          appNav.appendChild(aLink);
-        }
-      } else if (existingAdmin) {
-        existingAdmin.remove();
+    }
+
+    var existingAdmin = appNav.querySelector('a[href="admin.html"]');
+    if (isSuperAdmin(user)) {
+      if (!existingAdmin) {
+        var aLink = document.createElement('a');
+        aLink.href = 'admin.html';
+        aLink.textContent = 'Super Admin';
+        if (location.pathname.endsWith('admin.html')) aLink.setAttribute('aria-current', 'page');
+        appNav.appendChild(aLink);
       }
+    } else if (existingAdmin) {
+      existingAdmin.remove();
     }
   }
 
   function wireAvatarButtons() {
-    init().then(function () {
-      syncRoleNavLinks(state.user);
+    init().then(async function () {
+      var role = '';
+      if (state.enabled && state.user) {
+        try {
+          var prefs = await getPreferences();
+          role = (prefs && prefs.role) || '';
+        } catch (_) {}
+      }
+      syncRoleNavLinks(state.user, role);
       var btns = document.querySelectorAll('.avatar');
       btns.forEach(function (btn) {
         if (state.enabled && state.user) {
