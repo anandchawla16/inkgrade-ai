@@ -28,3 +28,4 @@ Thumbs.db
 uploads/*
 !uploads/.gitkeep
 school_inquiries.jsonl
+usage_costs.jsonl

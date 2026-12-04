@@ -132,6 +132,7 @@
                   </div>
                   <div class="row gap-10">
                     <button type="button" id="parentSpeakBtn" class="btn btn-navy">🔊 Play Voice Feedback</button>
+                    <button type="button" id="parentStopVoiceBtn" class="btn" hidden>⏹ Stop</button>
                     <a id="parentSpatialBtn" href="viewer.html?single=1&role=parent" class="btn btn-red">Open Red-Pen Spatial Viewer →</a>
                   </div>
                   <p id="parentVoiceScript" class="tiny muted" style="line-height:1.55"></p>
@@ -152,10 +153,23 @@
 
         <div class="card stack" id="parentTopicTrendsCard">
           <div class="card-head">
-            <h2 class="serif" style="font-size:26px">Topic Mastery &amp; Weak Areas</h2>
-            <span class="tiny muted" id="parentTopicTrendsSub">Auto-tracked across graded sheets</span>
+            <div class="stack gap-4">
+              <h2 class="serif" style="font-size:26px">Topic Mastery &amp; Weak Areas</h2>
+              <span class="tiny muted" id="parentTopicTrendsSub">Auto-tracked across graded sheets</span>
+            </div>
+            <div class="row gap-8 center">
+              <select id="trendSubjectFilter" class="input" style="min-height:36px;width:auto;font-size:13px" aria-label="Filter by subject">
+                <option value="all">All subjects</option>
+              </select>
+              <select id="trendFocusFilter" class="input" style="min-height:36px;width:auto;font-size:13px" aria-label="Filter by mastery level">
+                <option value="all">All topics</option>
+                <option value="weak">Needs practice (&lt;60%)</option>
+                <option value="strong">Mastered (80%+)</option>
+              </select>
+            </div>
           </div>
-          <div id="parentTopicTrendsList" class="card-pad stack gap-12">
+          <div id="parentTopicKpis" class="kpis" style="border-bottom:1px solid var(--rule)" hidden></div>
+          <div id="parentTopicTrendsList" class="card-pad stack gap-14">
             <span class="small muted">Upload worksheets (even without entering a topic) to build your child's weak-topic trend.</span>
           </div>
         </div>

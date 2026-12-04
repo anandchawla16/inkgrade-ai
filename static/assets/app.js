@@ -914,6 +914,20 @@
             }
             await fb.saveSubmission(subPayload);
             submissionIdsByStudent[matchedName] = subId;
+            if (!graded.api_key_needed && graded.telemetry) {
+              fb.logGenerationCost({
+                id: 'cost_sub_' + subId,
+                submissionId: subId,
+                type: 'red_pen',
+                portal: 'teacher',
+                modelOrVoice: graded.telemetry.model_used || 'gemini-flash-latest',
+                promptTokens: graded.telemetry.prompt_tokens || 0,
+                candidateTokens: graded.telemetry.candidate_tokens || 0,
+                totalTokens: graded.telemetry.total_tokens || 0,
+                costUsd: parseFloat(String(graded.telemetry.cost_usd || '0').replace('$', '')) || 0,
+                latencySec: graded.telemetry.latency_sec || 0
+              }).catch(function () {});
+            }
 
             var anns = Array.isArray(graded.annotations) ? graded.annotations : [];
             if (anns.length > maxAnnsCount) maxAnnsCount = anns.length;
@@ -1517,8 +1531,21 @@
       }
     }
 
+    function normalizeSubjectLabel(rawSubj) {
+      var s = String(rawSubj || '').trim();
+      if (!s) return 'General';
+      var low = s.toLowerCase();
+      if (low.indexOf('math') !== -1 || low.indexOf('algebra') !== -1 || low.indexOf('fraction') !== -1 || low.indexOf('geometry') !== -1) return 'Mathematics';
+      if (low.indexOf('english') !== -1 || low.indexOf('grammar') !== -1 || low.indexOf('verb') !== -1 || low.indexOf('reading') !== -1) return 'English';
+      if (low.indexOf('science') !== -1 || low.indexOf('physics') !== -1 || low.indexOf('chem') !== -1 || low.indexOf('bio') !== -1) return 'Science';
+      if (low.indexOf('hindi') !== -1) return 'Hindi';
+      if (low.indexOf('marathi') !== -1) return 'Marathi';
+      return s.split(/[-–:·]/)[0].trim() || s;
+    }
+
     function renderTopicTrends() {
       var box = $('#parentTopicTrendsList');
+      var kpiBox = $('#parentTopicKpis');
       if (!box) return;
       var filterId = ($('#historyChildFilter') && $('#historyChildFilter').value) || 'all';
       var parentSubs = (submissions || []).filter(function (s) {
@@ -1526,32 +1553,96 @@
         if (filterId !== 'all' && s.childId !== filterId) return false;
         return true;
       });
+
+      var subjectSet = {};
       var stats = {};
       parentSubs.forEach(function (s) {
+        var subj = normalizeSubjectLabel(s.subject);
         var anns = Array.isArray(s.annotations) ? s.annotations : [];
+        if (anns.length) {
+          subjectSet[subj] = true;
+        }
         anns.forEach(function (a) {
           var topic = String(a.topic || '').trim() || String(s.subject || '').trim() || 'General';
-          if (!stats[topic]) stats[topic] = { ok: 0, total: 0 };
-          stats[topic].total++;
-          if (a.status === 'correct') stats[topic].ok++;
+          var key = subj + '::' + topic;
+          if (!stats[key]) stats[key] = { subject: subj, topic: topic, ok: 0, total: 0 };
+          stats[key].total++;
+          if (a.status === 'correct') stats[key].ok++;
         });
       });
-      var entries = Object.keys(stats).map(function (t) {
-        var st = stats[t];
+
+      var subjSel = $('#trendSubjectFilter');
+      if (subjSel) {
+        var prevSubj = subjSel.value || 'all';
+        var subjects = Object.keys(subjectSet).sort();
+        subjSel.innerHTML = '<option value="all">All subjects</option>' + subjects.map(function (sj) {
+          return '<option value="' + esc(sj) + '">' + esc(sj) + '</option>';
+        }).join('');
+        if (prevSubj !== 'all' && subjects.indexOf(prevSubj) !== -1) subjSel.value = prevSubj;
+      }
+
+      var selectedSubj = (subjSel && subjSel.value) || 'all';
+      var focusMode = ($('#trendFocusFilter') && $('#trendFocusFilter').value) || 'all';
+
+      var allEntries = Object.keys(stats).map(function (k) {
+        var st = stats[k];
         var pct = st.total ? Math.round((st.ok / st.total) * 100) : 0;
-        return { topic: t, pct: pct, ok: st.ok, total: st.total };
+        return { subject: st.subject, topic: st.topic, pct: pct, ok: st.ok, total: st.total };
+      }).filter(function (e) {
+        return selectedSubj === 'all' || e.subject === selectedSubj;
       }).sort(function (a, b) { return a.pct - b.pct; });
 
-      if (!entries.length) {
+      var filtered = allEntries.filter(function (e) {
+        if (focusMode === 'weak') return e.pct < 60;
+        if (focusMode === 'strong') return e.pct >= 80;
+        return true;
+      });
+
+      if (!allEntries.length) {
+        if (kpiBox) kpiBox.hidden = true;
         box.innerHTML = '<span class="small muted">Upload worksheets (even without entering a topic) to build your child\'s weak-topic trend.</span>';
+        if ($('#parentTopicTrendsSub')) $('#parentTopicTrendsSub').textContent = 'Auto-tracked across graded sheets';
         return;
       }
-      if ($('#parentTopicTrendsSub')) {
-        $('#parentTopicTrendsSub').textContent = 'Weakest: ' + entries[0].topic + ' (' + entries[0].pct + '%)';
+
+      var totOk = allEntries.reduce(function (acc, e) { return acc + e.ok; }, 0);
+      var totQ = allEntries.reduce(function (acc, e) { return acc + e.total; }, 0);
+      var overallPct = totQ ? Math.round((totOk / totQ) * 100) : 0;
+      var weakCount = allEntries.filter(function (e) { return e.pct < 60; }).length;
+      if (kpiBox) {
+        kpiBox.hidden = false;
+        kpiBox.innerHTML =
+          '<div><div class="kpi-n" style="font-size:32px">' + overallPct + '%</div><div class="tiny label muted">Overall Mastery</div></div>' +
+          '<div><div class="kpi-n" style="font-size:32px">' + allEntries.length + '</div><div class="tiny label muted">Topics Tracked</div></div>' +
+          '<div><div class="kpi-n red" style="font-size:32px">' + weakCount + '</div><div class="tiny label muted">Need Practice (&lt;60%)</div></div>' +
+          '<div><div class="serif" style="font-size:20px;line-height:1.2;margin-top:6px">' + esc(allEntries[0].topic) + '</div><div class="tiny label muted">Weakest (' + allEntries[0].pct + '%)</div></div>';
       }
-      box.innerHTML = entries.map(function (item) {
-        return '<div class="stack gap-6"><div class="row between small"><span>' + esc(item.topic) + ' <span class="tiny muted">(' + item.ok + '/' + item.total + ' Qs)</span></span><span style="font-weight:600">' + item.pct + '%</span></div>' +
-          '<div class="bar"><span class="' + (item.pct < 60 ? 'low' : '') + '" style="width:' + item.pct + '%"></span></div></div>';
+      if ($('#parentTopicTrendsSub')) {
+        $('#parentTopicTrendsSub').textContent = (selectedSubj === 'all' ? 'All subjects' : selectedSubj) + ' · Weakest: ' + allEntries[0].topic + ' (' + allEntries[0].pct + '%)';
+      }
+
+      if (!filtered.length) {
+        box.innerHTML = '<span class="small muted">No topics match this mastery filter.</span>';
+        return;
+      }
+
+      var grouped = {};
+      filtered.forEach(function (item) {
+        if (!grouped[item.subject]) grouped[item.subject] = [];
+        grouped[item.subject].push(item);
+      });
+      box.innerHTML = Object.keys(grouped).sort().map(function (subjName) {
+        var rowsHtml = grouped[subjName].map(function (item) {
+          var tag = item.pct < 60
+            ? '<span class="pill-tag red" style="font-size:10px">Practice</span>'
+            : (item.pct >= 80 ? '<span class="pill-tag ok" style="font-size:10px">Mastered</span>' : '');
+          return '<div class="stack gap-6"><div class="row between center small gap-8"><span>' + esc(item.topic) + ' <span class="tiny muted">(' + item.ok + '/' + item.total + ' Qs)</span></span>' +
+            '<span class="row gap-8 center">' + tag + '<strong style="font-weight:600">' + item.pct + '%</strong></span></div>' +
+            '<div class="bar"><span class="' + (item.pct < 60 ? 'low' : '') + '" style="width:' + item.pct + '%"></span></div></div>';
+        }).join('');
+        return '<div class="stack gap-10" style="padding-bottom:10px;border-bottom:1px dashed var(--rule)">' +
+          '<div class="row between center"><span class="label" style="font-weight:600">' + esc(subjName) + '</span><span class="tiny muted">' + grouped[subjName].length + ' topic' + (grouped[subjName].length === 1 ? '' : 's') + '</span></div>' +
+          rowsHtml + '</div>';
       }).join('');
     }
 
@@ -1688,6 +1779,8 @@
     }
 
     if ($('#historyChildFilter')) $('#historyChildFilter').addEventListener('change', renderHistory);
+    if ($('#trendSubjectFilter')) $('#trendSubjectFilter').addEventListener('change', renderTopicTrends);
+    if ($('#trendFocusFilter')) $('#trendFocusFilter').addEventListener('change', renderTopicTrends);
 
     if ($('#parentHistoryList')) {
       $('#parentHistoryList').addEventListener('click', async function (e) {
@@ -1777,6 +1870,20 @@
           if (!graded.api_key_needed) {
             var nextUsage = await fb.incrementMonthlyUsage();
             if (nextUsage) usage = nextUsage;
+            if (graded.telemetry) {
+              fb.logGenerationCost({
+                id: 'cost_sub_' + subPayload.id,
+                submissionId: subPayload.id,
+                type: 'red_pen',
+                portal: 'parent',
+                modelOrVoice: graded.telemetry.model_used || 'gemini-flash-latest',
+                promptTokens: graded.telemetry.prompt_tokens || 0,
+                candidateTokens: graded.telemetry.candidate_tokens || 0,
+                totalTokens: graded.telemetry.total_tokens || 0,
+                costUsd: parseFloat(String(graded.telemetry.cost_usd || '0').replace('$', '')) || 0,
+                latencySec: graded.telemetry.latency_sec || 0
+              }).catch(function () {});
+            }
           }
           updateQuotaUi();
         } catch (err) {
@@ -1789,8 +1896,31 @@
       });
     }
 
+    function stopParentVoice() {
+      if (currentAudio) {
+        try {
+          currentAudio.pause();
+          currentAudio.currentTime = 0;
+        } catch (_) {}
+        currentAudio = null;
+      }
+      if ('speechSynthesis' in window) {
+        try { window.speechSynthesis.cancel(); } catch (_) {}
+      }
+      if ($('#parentSpeakBtn')) {
+        $('#parentSpeakBtn').disabled = false;
+        $('#parentSpeakBtn').textContent = '🔊 Play Voice Feedback';
+      }
+      if ($('#parentStopVoiceBtn')) $('#parentStopVoiceBtn').hidden = true;
+    }
+
+    if ($('#parentStopVoiceBtn')) {
+      $('#parentStopVoiceBtn').addEventListener('click', stopParentVoice);
+    }
+
     if ($('#parentVoiceSelect')) {
       $('#parentVoiceSelect').addEventListener('change', function () {
+        stopParentVoice();
         if (activeResult) showActiveResult(activeResult);
       });
     }
@@ -1805,31 +1935,56 @@
           : (activeResult.voice_script || activeResult.summary);
         if (!text) return;
         var btn = this;
-        if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+        var stopBtn = $('#parentStopVoiceBtn');
+        stopParentVoice();
         btn.disabled = true;
         btn.textContent = 'Loading voice…';
+        if (stopBtn) stopBtn.hidden = false;
         try {
           var res = await fb.authFetch('/api/tts', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ text: text, language: lang, voice_name: voice })
+            body: JSON.stringify({ text: text, language: lang, voice_name: voice, portal: 'parent' })
           });
           var data = await res.json();
+          if (data && data.telemetry) {
+            fb.logGenerationCost({
+              type: 'voice',
+              portal: 'parent',
+              modelOrVoice: data.telemetry.voice || voice,
+              chars: data.telemetry.chars || text.length,
+              costUsd: parseFloat(String(data.telemetry.cost_usd || '0').replace('$', '')) || 0,
+              latencySec: data.telemetry.latency_sec || 0,
+              cached: Boolean(data.telemetry.cached)
+            }).catch(function () {});
+          }
           if (data && data.audio_base64) {
             currentAudio = new Audio('data:' + (data.mime_type || 'audio/mp3') + ';base64,' + data.audio_base64);
-            currentAudio.play();
+            btn.textContent = '🔊 Playing…';
+            currentAudio.onended = stopParentVoice;
+            currentAudio.onerror = stopParentVoice;
+            await currentAudio.play();
           } else if ('speechSynthesis' in window) {
             window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+            var utter = new SpeechSynthesisUtterance(text);
+            btn.textContent = '🔊 Playing…';
+            utter.onend = stopParentVoice;
+            utter.onerror = stopParentVoice;
+            window.speechSynthesis.speak(utter);
+          } else {
+            stopParentVoice();
           }
         } catch (_) {
           if ('speechSynthesis' in window) {
             window.speechSynthesis.cancel();
-            window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+            var utterFb = new SpeechSynthesisUtterance(text);
+            btn.textContent = '🔊 Playing…';
+            utterFb.onend = stopParentVoice;
+            utterFb.onerror = stopParentVoice;
+            window.speechSynthesis.speak(utterFb);
+          } else {
+            stopParentVoice();
           }
-        } finally {
-          btn.disabled = false;
-          btn.textContent = '🔊 Play Voice Feedback';
         }
       });
     }
@@ -1854,6 +2009,17 @@
             body: JSON.stringify({ user_query: q, worksheet_context: activeResult, language: lang })
           });
           var data = await res.json();
+          if (data && data.telemetry) {
+            fb.logGenerationCost({
+              type: 'ask_teacher',
+              portal: 'parent',
+              modelOrVoice: data.telemetry.model_used || 'gemini-flash',
+              promptTokens: data.telemetry.prompt_tokens || 0,
+              candidateTokens: data.telemetry.candidate_tokens || 0,
+              totalTokens: data.telemetry.total_tokens || 0,
+              costUsd: parseFloat(String(data.telemetry.cost_usd || '0').replace('$', '')) || 0
+            }).catch(function () {});
+          }
           replyEl.textContent = (data && (data.reply || data.answer || data.response)) || 'Try reviewing the circled steps together.';
           $('#parentAskInput').value = '';
         } catch (err) {
@@ -1922,6 +2088,36 @@
               '<td style="font-family:var(--mono);font-size:14px">' + (u.assessmentsCount || 0) + '</td>' +
               '<td class="total" style="font-family:var(--mono);font-size:14px">' + (u.submissionsCount || 0) + '</td></tr>';
           }).join('') + '</tbody></table>' : '<div class="card-pad small muted">No users found yet.</div>';
+      }
+
+      var cs = data.cost_summary || {};
+      var logs = data.generation_logs || [];
+      var inrRate = 85;
+      var fmtUsd = function (v) { return '$' + Number(v || 0).toFixed(4); };
+      var fmtInr = function (v) { return '₹' + (Number(v || 0) * inrRate).toFixed(2); };
+      if ($('#kpiCostRedPen')) $('#kpiCostRedPen').textContent = fmtUsd(cs.red_pen_usd);
+      if ($('#kpiCostRedPenSub')) $('#kpiCostRedPenSub').textContent = 'Red-Pen (' + (cs.red_pen_calls || 0) + ' calls · ' + Number(cs.red_pen_tokens || 0).toLocaleString() + ' tok · ' + fmtInr(cs.red_pen_usd) + ')';
+      if ($('#kpiCostVoice')) $('#kpiCostVoice').textContent = fmtUsd(cs.voice_usd);
+      if ($('#kpiCostVoiceSub')) $('#kpiCostVoiceSub').textContent = 'Voice (' + (cs.voice_calls || 0) + ' clips · ' + Number(cs.voice_chars || 0).toLocaleString() + ' chars · ' + (cs.voice_cache_hits || 0) + ' cached)';
+      if ($('#kpiCostAsk')) $('#kpiCostAsk').textContent = fmtUsd(cs.ask_usd);
+      if ($('#kpiCostAskSub')) $('#kpiCostAskSub').textContent = 'Ask Teacher (' + (cs.ask_calls || 0) + ' turns · ' + Number(cs.ask_tokens || 0).toLocaleString() + ' tok)';
+      if ($('#kpiCostTotal')) $('#kpiCostTotal').textContent = fmtUsd(cs.total_usd);
+      if ($('#kpiCostTotalSub')) $('#kpiCostTotalSub').textContent = 'Total Spend (~' + fmtInr(cs.total_usd) + ')';
+
+      if ($('#adminCostsTable')) {
+        $('#adminCostsTable').innerHTML = logs.length ? '<table class="register" style="min-width:760px;font-family:var(--mono)"><thead><tr><th>Time</th><th>User</th><th>Type</th><th>Model / Voice</th><th>Tokens / Chars</th><th>Latency</th><th>Cost</th></tr></thead><tbody>' +
+          logs.map(function (g) {
+            var typeLabel = g.type === 'voice' ? '🔊 Voice' : (g.type === 'ask_teacher' ? '💬 Q&A' : '✍️ Red-Pen');
+            var usageTxt = g.type === 'voice' ? (Number(g.chars || 0).toLocaleString() + ' chars' + (g.cached ? ' (cached)' : '')) : (Number(g.totalTokens || 0).toLocaleString() + ' tok');
+            var costVal = Number(g.costUsd || 0);
+            return '<tr><td style="font-size:11px">' + esc((g.createdAt || '').replace('T', ' ').slice(0, 19)) + '</td>' +
+              '<td style="font-family:var(--mono);font-size:12px;text-align:left">' + esc(g.userEmail || g.uid || '-') + '<br><span class="tiny muted">' + esc(g.portal || '') + '</span></td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + typeLabel + '</td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + esc(g.modelOrVoice || '-') + '</td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + esc(usageTxt) + '</td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + (g.latencySec ? (g.latencySec + 's') : '-') + '</td>' +
+              '<td class="total" style="font-family:var(--mono);font-size:12px">$' + costVal.toFixed(6) + ' <span class="tiny muted">(' + fmtInr(costVal) + ')</span></td></tr>';
+          }).join('') + '</tbody></table>' : '<div class="card-pad small muted">No AI generation cost logs recorded yet.</div>';
       }
     }
 

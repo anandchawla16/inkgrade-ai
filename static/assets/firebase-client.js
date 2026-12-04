@@ -598,6 +598,40 @@
     return id;
   }
 
+  async function logGenerationCost(entry) {
+    await init();
+    if (!state.enabled || !state.user || !entry) return null;
+    var fs = state.mods.fs;
+    var id = entry.id || ('cost_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 6));
+    var payload = {
+      id: id,
+      type: entry.type || 'red_pen',
+      uid: state.user.uid,
+      userEmail: state.user.email || '',
+      portal: entry.portal || 'teacher',
+      modelOrVoice: entry.modelOrVoice || '',
+      promptTokens: Number(entry.promptTokens || 0),
+      candidateTokens: Number(entry.candidateTokens || 0),
+      totalTokens: Number(entry.totalTokens || 0),
+      chars: Number(entry.chars || 0),
+      costUsd: Number(entry.costUsd || 0),
+      latencySec: Number(entry.latencySec || 0),
+      cached: Boolean(entry.cached),
+      createdAt: entry.createdAt || new Date().toISOString()
+    };
+    await fs.setDoc(fs.doc(state.db, 'users', state.user.uid, 'generation_logs', id), payload);
+    return id;
+  }
+
+  function parseCostNumber(raw) {
+    if (typeof raw === 'number') return raw;
+    if (typeof raw === 'string') {
+      var n = parseFloat(raw.replace(/[$,\s]/g, ''));
+      return isNaN(n) ? 0 : n;
+    }
+    return 0;
+  }
+
   async function loadAdminAnalytics() {
     await init();
     if (!state.enabled || !state.user || !isSuperAdmin(state.user)) {
@@ -615,6 +649,9 @@
     var users = [];
     var totalSubmissions = 0;
     var totalAssessments = 0;
+    var costLogs = [];
+    var seenLogKeys = {};
+
     for (var i = 0; i < usersSnap.docs.length; i++) {
       var d = usersSnap.docs[i];
       var data = d.data() || {};
@@ -629,6 +666,37 @@
         classesCount = clsSnap.size;
         var asmtSnap = await fs.getDocs(fs.collection(state.db, 'users', uid, 'assessments'));
         assessmentsCount = asmtSnap.size;
+
+        var gSnap = await fs.getDocs(fs.collection(state.db, 'users', uid, 'generation_logs'));
+        gSnap.docs.forEach(function (gd) {
+          var g = gd.data() || {};
+          costLogs.push(g);
+          if (g.submissionId) seenLogKeys[g.submissionId] = true;
+        });
+
+        // Include historical Red-Pen grading telemetry saved directly inside submissions
+        subsSnap.docs.forEach(function (sd) {
+          var sub = sd.data() || {};
+          if (sub.telemetry && !seenLogKeys[sub.id || sd.id] && sub.telemetry.model_used !== 'Awaiting API Key') {
+            var cNum = parseCostNumber(sub.telemetry.cost_usd);
+            costLogs.push({
+              id: 'sub_' + (sub.id || sd.id),
+              type: 'red_pen',
+              uid: uid,
+              userEmail: data.email || uid,
+              portal: sub.portal || 'teacher',
+              modelOrVoice: sub.telemetry.model_used || 'gemini-flash-latest',
+              promptTokens: Number(sub.telemetry.prompt_tokens || 0),
+              candidateTokens: Number(sub.telemetry.candidate_tokens || 0),
+              totalTokens: Number(sub.telemetry.total_tokens || 0),
+              chars: 0,
+              costUsd: cNum,
+              latencySec: Number(sub.telemetry.latency_sec || 0),
+              cached: false,
+              createdAt: sub.createdAt ? new Date(sub.createdAt).toISOString() : ''
+            });
+          }
+        });
       } catch (_) {}
       totalSubmissions += subsCount;
       totalAssessments += assessmentsCount;
@@ -644,6 +712,33 @@
         assessmentsCount: assessmentsCount
       });
     }
+
+    costLogs.sort(function (a, b) { return String(b.createdAt || '').localeCompare(String(a.createdAt || '')); });
+    var costSummary = {
+      red_pen_usd: 0, red_pen_calls: 0, red_pen_tokens: 0,
+      voice_usd: 0, voice_calls: 0, voice_chars: 0, voice_cache_hits: 0,
+      ask_usd: 0, ask_calls: 0, ask_tokens: 0,
+      total_usd: 0
+    };
+    costLogs.forEach(function (row) {
+      var c = parseCostNumber(row.costUsd);
+      costSummary.total_usd += c;
+      if (row.type === 'red_pen') {
+        costSummary.red_pen_usd += c;
+        costSummary.red_pen_calls++;
+        costSummary.red_pen_tokens += Number(row.totalTokens || 0);
+      } else if (row.type === 'voice') {
+        costSummary.voice_usd += c;
+        costSummary.voice_calls++;
+        costSummary.voice_chars += Number(row.chars || 0);
+        if (row.cached) costSummary.voice_cache_hits++;
+      } else if (row.type === 'ask_teacher') {
+        costSummary.ask_usd += c;
+        costSummary.ask_calls++;
+        costSummary.ask_tokens += Number(row.totalTokens || 0);
+      }
+    });
+
     var activeGraders = users.filter(function (u) { return u.submissionsCount > 0; }).length;
     var parentsCount = users.filter(function (u) { return String(u.role).toLowerCase() === 'parent'; }).length;
     return {
@@ -657,7 +752,9 @@
         total_inquiries: inquiries.length
       },
       users: users,
-      inquiries: inquiries
+      inquiries: inquiries,
+      generation_logs: costLogs.slice(0, 100),
+      cost_summary: costSummary
     };
   }
 
@@ -810,6 +907,7 @@
     getMonthlyUsage: getMonthlyUsage,
     incrementMonthlyUsage: incrementMonthlyUsage,
     saveSchoolInquiry: saveSchoolInquiry,
+    logGenerationCost: logGenerationCost,
     loadAdminAnalytics: loadAdminAnalytics
   };
 })();

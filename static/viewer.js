@@ -1430,6 +1430,17 @@ async function speakText(text, targetLang, targetVoice, directAudioUrl, customTi
     });
     if (res.ok) {
       const data = await res.json();
+      if (data && data.telemetry && window.InkGradeFirebase && window.InkGradeFirebase.getUser()) {
+        window.InkGradeFirebase.logGenerationCost({
+          type: "voice",
+          portal: new URLSearchParams(window.location.search).get("role") || "viewer",
+          modelOrVoice: data.telemetry.voice || voiceId,
+          chars: data.telemetry.chars || text.length,
+          costUsd: parseFloat(String(data.telemetry.cost_usd || "0").replace("$", "")) || 0,
+          latencySec: data.telemetry.latency_sec || 0,
+          cached: Boolean(data.telemetry.cached)
+        }).catch(() => {});
+      }
       if (data.audio_base64) {
         if (currentAudioElement) {
           try {
@@ -1607,6 +1618,17 @@ async function askTeacherFollowUp(questionText) {
       })
     });
     const result = await res.json();
+    if (result && result.telemetry && window.InkGradeFirebase && window.InkGradeFirebase.getUser()) {
+      window.InkGradeFirebase.logGenerationCost({
+        type: "ask_teacher",
+        portal: new URLSearchParams(window.location.search).get("role") || "viewer",
+        modelOrVoice: result.telemetry.model_used || "gemini-flash",
+        promptTokens: result.telemetry.prompt_tokens || 0,
+        candidateTokens: result.telemetry.candidate_tokens || 0,
+        totalTokens: result.telemetry.total_tokens || 0,
+        costUsd: parseFloat(String(result.telemetry.cost_usd || "0").replace("$", "")) || 0
+      }).catch(() => {});
+    }
     const replyText = result.reply || "Let's review the notes on your worksheet!";
 
     // Save turn to chat history

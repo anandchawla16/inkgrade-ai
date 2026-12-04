@@ -198,8 +198,10 @@ main.home{padding:0 0 80px}
 .role-list{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:10px;font-size:14px}
 .role-list li{display:flex;gap:10px;align-items:baseline}
 .role-list li::before{content:"✓";color:var(--red);font-weight:700;flex-shrink:0}
-.pill-tag{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;border:1px solid var(--ink);background:var(--paper);font-weight:600;width:fit-content}
+.pill-tag{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;border:1px solid var(--ink);background:var(--paper);color:var(--ink);font-weight:600;width:fit-content}
 .pill-tag.red{border-color:var(--red);color:var(--red);background:#FDF2EF}
+.pill-tag.ok{border-color:#2F6B3F;color:#24532F;background:#EBF3ED}
+.card-navy .pill-tag{background:rgba(255,255,255,.16);border-color:rgba(243,239,228,.5);color:#FFFDF7}
 .modal-backdrop{position:fixed;inset:0;background:rgba(20,28,54,.62);z-index:1000;display:flex;align-items:center;justify-content:center;padding:20px;overflow-y:auto}
 .modal-card{width:100%;max-width:580px;background:var(--sheet);border:2px solid var(--ink);box-shadow:8px 8px 0 var(--ink);padding:28px;display:flex;flex-direction:column;gap:18px;max-height:92vh;overflow-y:auto}
 .modal-close{background:none;border:1.5px solid var(--ink);min-width:36px;height:36px;cursor:pointer;font-weight:700}

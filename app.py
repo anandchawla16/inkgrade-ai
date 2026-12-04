@@ -47,6 +47,7 @@ UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 AUDIO_DIR = os.path.join(STATIC_DIR, "audio")
 INQUIRIES_FILE = os.path.join(BASE_DIR, "school_inquiries.jsonl")
+COST_LOG_FILE = os.path.join(BASE_DIR, "usage_costs.jsonl")
 PARENT_MONTHLY_LIMIT = 50
 
 os.makedirs(TEST_SHEETS_DIR, exist_ok=True)
@@ -79,6 +80,118 @@ def load_env_file(dotenv_path=None):
             print(f"Notice: .env file read exception: {e}", flush=True)
 
 load_env_file()
+
+def _parse_cost_usd(raw: Any) -> float:
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if isinstance(raw, str):
+        cleaned = raw.replace("$", "").replace(",", "").strip()
+        try:
+            return float(cleaned)
+        except Exception:
+            return 0.0
+    return 0.0
+
+
+def _log_generation_cost(
+    gen_type: str,
+    user: Optional[Dict[str, Any]] = None,
+    portal: Optional[str] = None,
+    model_or_voice: str = "",
+    prompt_tokens: int = 0,
+    candidate_tokens: int = 0,
+    total_tokens: int = 0,
+    chars: int = 0,
+    cost_usd: float = 0.0,
+    latency_sec: float = 0.0,
+    cached: bool = False,
+) -> Dict[str, Any]:
+    record = {
+        "id": f"cost_{uuid.uuid4().hex[:12]}",
+        "type": gen_type,
+        "uid": (user or {}).get("uid") or "",
+        "userEmail": (user or {}).get("email") or "anonymous",
+        "portal": portal or "teacher",
+        "modelOrVoice": model_or_voice,
+        "promptTokens": int(prompt_tokens or 0),
+        "candidateTokens": int(candidate_tokens or 0),
+        "totalTokens": int(total_tokens or 0),
+        "chars": int(chars or 0),
+        "costUsd": round(float(cost_usd or 0.0), 6),
+        "latencySec": round(float(latency_sec or 0.0), 2),
+        "cached": bool(cached),
+        "createdAt": datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        with open(COST_LOG_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception:
+        pass
+    db = firebase_auth.get_firestore_client()
+    if db and record["uid"]:
+        try:
+            db.collection("users").document(record["uid"]).collection("generation_logs").document(record["id"]).set(record)
+        except Exception:
+            pass
+    return record
+
+
+def _read_generation_costs_local() -> List[Dict[str, Any]]:
+    if not os.path.exists(COST_LOG_FILE):
+        return []
+    rows = []
+    try:
+        with open(COST_LOG_FILE, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except Exception:
+                    continue
+    except Exception:
+        return []
+    rows.sort(key=lambda r: r.get("createdAt", ""), reverse=True)
+    return rows
+
+
+def _summarize_generation_costs(logs: List[Dict[str, Any]]) -> Dict[str, Any]:
+    summary = {
+        "red_pen_usd": 0.0,
+        "red_pen_calls": 0,
+        "red_pen_tokens": 0,
+        "voice_usd": 0.0,
+        "voice_calls": 0,
+        "voice_chars": 0,
+        "voice_cache_hits": 0,
+        "ask_usd": 0.0,
+        "ask_calls": 0,
+        "ask_tokens": 0,
+        "total_usd": 0.0,
+    }
+    for row in logs:
+        t = row.get("type")
+        c = _parse_cost_usd(row.get("costUsd"))
+        summary["total_usd"] += c
+        if t == "red_pen":
+            summary["red_pen_usd"] += c
+            summary["red_pen_calls"] += 1
+            summary["red_pen_tokens"] += int(row.get("totalTokens") or 0)
+        elif t == "voice":
+            summary["voice_usd"] += c
+            summary["voice_calls"] += 1
+            summary["voice_chars"] += int(row.get("chars") or 0)
+            if row.get("cached"):
+                summary["voice_cache_hits"] += 1
+        elif t == "ask_teacher":
+            summary["ask_usd"] += c
+            summary["ask_calls"] += 1
+            summary["ask_tokens"] += int(row.get("totalTokens") or 0)
+    for k in ("red_pen_usd", "voice_usd", "ask_usd", "total_usd"):
+        summary[k] = round(summary[k], 6)
+    return summary
+
 
 class QuestionRequest(BaseModel):
     user_query: str
@@ -586,6 +699,19 @@ async def grade_worksheet(
             if new_count is not None:
                 result["quota_used"] = new_count
                 result["quota_limit"] = PARENT_MONTHLY_LIMIT
+        if not result.get("api_key_needed"):
+            tel = result.get("telemetry") or {}
+            _log_generation_cost(
+                gen_type="red_pen",
+                user=user,
+                portal=portal or "teacher",
+                model_or_voice=str(tel.get("model_used") or "gemini-flash-latest"),
+                prompt_tokens=int(tel.get("prompt_tokens") or 0),
+                candidate_tokens=int(tel.get("candidate_tokens") or 0),
+                total_tokens=int(tel.get("total_tokens") or 0),
+                cost_usd=_parse_cost_usd(tel.get("cost_usd")),
+                latency_sec=float(tel.get("latency_sec") or 0.0),
+            )
         return result
 
     except Exception as e:
@@ -823,7 +949,34 @@ async def ask_teacher(
                     config=gen_config
                 )
                 if response and response.text:
-                    return {"reply": response.text.strip()}
+                    p_tok = 0
+                    c_tok = 0
+                    if hasattr(response, "usage_metadata") and response.usage_metadata:
+                        p_tok = int(getattr(response.usage_metadata, "prompt_token_count", 0) or 0)
+                        c_tok = int(getattr(response.usage_metadata, "candidates_token_count", 0) or 0)
+                    tot_tok = p_tok + c_tok
+                    ask_cost = (p_tok * 0.00000010) + (c_tok * 0.00000040)
+                    _log_generation_cost(
+                        gen_type="ask_teacher",
+                        user=user,
+                        portal="chat",
+                        model_or_voice=m,
+                        prompt_tokens=p_tok,
+                        candidate_tokens=c_tok,
+                        total_tokens=tot_tok,
+                        cost_usd=ask_cost,
+                    )
+                    return {
+                        "reply": response.text.strip(),
+                        "telemetry": {
+                            "type": "ask_teacher",
+                            "model_used": m,
+                            "prompt_tokens": p_tok,
+                            "candidate_tokens": c_tok,
+                            "total_tokens": tot_tok,
+                            "cost_usd": f"${ask_cost:.6f}",
+                        },
+                    }
             except Exception as model_err:
                 print(f"Model {m} chat error: {model_err}", flush=True)
                 continue
@@ -950,26 +1103,95 @@ class TTSRequest(BaseModel):
     language: str = "en"
     voice_name: Optional[str] = "en-male"
     api_key: Optional[str] = None
+    portal: Optional[str] = None
+
 
 @app.post("/api/tts")
-async def generate_speech(req: TTSRequest):
+async def generate_speech(
+    req: TTSRequest,
+    user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
+):
     """
     Generates realistic, natural human teacher speech using Edge Neural Voices
     (English Female, English Male Neutral, Hindi Male Madhur, Marathi Female Aarohi).
+    Tracks synthesis telemetry & cost ($0.00 Edge TTS).
     """
+    import time as _time
+    t0 = _time.time()
     voice_key = req.voice_name or "en-male"
+    char_count = len((req.text or "").strip())
+    was_cached = ((req.text or "").strip(), voice_key) in _tts_cache
 
     # 1. Edge Neural Speech (authentic male and female voices)
     b64_audio = await get_edge_tts_audio(req.text, voice_name=voice_key)
     if b64_audio:
-        return {"audio_base64": b64_audio, "mime_type": "audio/mp3", "source": f"edge_{voice_key}"}
+        latency = round(_time.time() - t0, 2)
+        src = f"edge_{voice_key}"
+        _log_generation_cost(
+            gen_type="voice",
+            user=user,
+            portal=req.portal or "voice",
+            model_or_voice=src,
+            chars=char_count,
+            cost_usd=0.0,
+            latency_sec=latency,
+            cached=was_cached,
+        )
+        return {
+            "audio_base64": b64_audio,
+            "mime_type": "audio/mp3",
+            "source": src,
+            "telemetry": {
+                "type": "voice",
+                "voice": src,
+                "chars": char_count,
+                "cached": was_cached,
+                "cost_usd": "$0.000000",
+                "cost_note": "Free Edge Neural TTS ($0.00)",
+                "latency_sec": latency,
+            },
+        }
 
     # 2. Secondary fallback
     b64_fallback = get_natural_tts_audio(req.text, lang=req.language, voice_name=voice_key)
     if b64_fallback:
-        return {"audio_base64": b64_fallback, "mime_type": "audio/mp3", "source": "google_tts_fallback"}
+        latency = round(_time.time() - t0, 2)
+        _log_generation_cost(
+            gen_type="voice",
+            user=user,
+            portal=req.portal or "voice",
+            model_or_voice="google_tts_fallback",
+            chars=char_count,
+            cost_usd=0.0,
+            latency_sec=latency,
+            cached=False,
+        )
+        return {
+            "audio_base64": b64_fallback,
+            "mime_type": "audio/mp3",
+            "source": "google_tts_fallback",
+            "telemetry": {
+                "type": "voice",
+                "voice": "google_tts_fallback",
+                "chars": char_count,
+                "cached": False,
+                "cost_usd": "$0.000000",
+                "cost_note": "Free Fallback TTS ($0.00)",
+                "latency_sec": latency,
+            },
+        }
 
-    return {"use_browser_natural": True, "language": req.language}
+    return {
+        "use_browser_natural": True,
+        "language": req.language,
+        "telemetry": {
+            "type": "voice",
+            "voice": "browser_speech",
+            "chars": char_count,
+            "cached": False,
+            "cost_usd": "$0.000000",
+        },
+    }
 
 
 @app.post("/api/school-inquiry")
@@ -1042,11 +1264,14 @@ async def admin_overview(user: Dict[str, Any] = Depends(firebase_auth.require_su
     """Super Admin analytics endpoint restricted to info@arcsolution.com and anandchawla16@gmail.com."""
     status_info = firebase_auth.get_admin_status()
     local_inquiries = _list_inquiries_local()
+    local_costs = _read_generation_costs_local()
     if not status_info.get("admin_sdk_active"):
         return {
             "admin_sdk_configured": False,
             "super_admin_email": user.get("email"),
             "local_inquiries": local_inquiries,
+            "generation_logs": local_costs[:100],
+            "cost_summary": _summarize_generation_costs(local_costs),
         }
 
     from firebase_admin import auth as admin_auth
@@ -1077,6 +1302,7 @@ async def admin_overview(user: Dict[str, Any] = Depends(firebase_auth.require_su
     total_submissions = 0
     total_assessments = 0
     inquiries = list(local_inquiries)
+    cost_by_id = {c.get("id"): c for c in local_costs if c.get("id")}
 
     if db:
         try:
@@ -1105,6 +1331,11 @@ async def admin_overview(user: Dict[str, Any] = Depends(firebase_auth.require_su
                 subs = list(db.collection("users").document(uid).collection("submissions").stream())
                 cls_docs = list(db.collection("users").document(uid).collection("classes").stream())
                 asmt_docs = list(db.collection("users").document(uid).collection("assessments").stream())
+                glogs = list(db.collection("users").document(uid).collection("generation_logs").stream())
+                for gdoc in glogs:
+                    gd = gdoc.to_dict() or {}
+                    if gd.get("id"):
+                        cost_by_id[gd["id"]] = gd
                 entry["submissionsCount"] = len(subs)
                 entry["classesCount"] = len(cls_docs)
                 entry["assessmentsCount"] = len(asmt_docs)
@@ -1124,6 +1355,7 @@ async def admin_overview(user: Dict[str, Any] = Depends(firebase_auth.require_su
     active_graders = sum(1 for u in user_rows if u.get("submissionsCount", 0) > 0)
     parents_count = sum(1 for u in user_rows if (u.get("role") or "").lower() == "parent")
     teachers_count = len(user_rows) - parents_count
+    all_cost_logs = sorted(cost_by_id.values(), key=lambda r: r.get("createdAt", ""), reverse=True)
 
     return {
         "admin_sdk_configured": True,
@@ -1139,6 +1371,8 @@ async def admin_overview(user: Dict[str, Any] = Depends(firebase_auth.require_su
         },
         "users": user_rows,
         "inquiries": inquiries,
+        "generation_logs": all_cost_logs[:100],
+        "cost_summary": _summarize_generation_costs(all_cost_logs),
     }
 
 
