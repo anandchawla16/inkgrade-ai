@@ -4,21 +4,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>InkGrade — Grade handwritten worksheets in minutes</title>
-<meta name="description" content="Photograph a stack of handwritten worksheets. InkGrade reads each student's handwriting, marks every answer, and shows which topics your class hasn't got yet.">
+<meta name="description" content="Photograph handwritten worksheets. InkGrade marks every step, gives voice tutor explanations in English, Hindi, and Marathi, and helps both teachers and parents.">
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/styles.css?v=firebase3">
 </head>
 <body>
 <header class="site-header">
   <div class="wrap">
     <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
     <nav class="nav" aria-label="Main">
+      <a href="#teachers">For Teachers</a>
+      <a href="#parents">For Parents</a>
       <a href="#how">How it works</a>
-      <a href="#schools">For schools</a>
+      <a href="#schools">For Schools</a>
       <a href="login.html">Sign in</a>
-      <a href="demo.html" class="btn btn-navy">Try the demo</a>
+      <a href="demo.html" class="btn btn-navy">Mark a sample sheet</a>
     </nav>
   </div>
 </header>
@@ -28,12 +30,13 @@
     <section class="hero">
       <div class="hero-copy stack gap-24">
         <h1 class="display">Your red pen,<br><span class="italic red">thirty times faster.</span></h1>
-        <p style="font-size:16px;line-height:1.7;max-width:480px">Photograph a stack of handwritten worksheets. InkGrade reads each student's handwriting, marks every answer, and shows you which topics the class hasn't got yet.</p>
+        <p style="font-size:16px;line-height:1.7;max-width:490px">Photograph a handwritten worksheet or an entire class stack. InkGrade marks every step like an experienced teacher, pinpoints weak topics, and explains mistakes aloud.</p>
         <div class="row gap-12">
           <a href="demo.html" class="btn btn-red btn-lg">Mark a sample sheet now →</a>
-          <a href="login.html#signup" class="btn btn-lg">Create a free account</a>
+          <a href="login.html?role=teacher#signup" class="btn btn-lg">Start as a Teacher</a>
+          <a href="login.html?role=parent#signup" class="btn btn-lg">Start as a Parent</a>
         </div>
-        <span class="small muted">No card needed · Works with PDF, JPG and PNG</span>
+        <span class="small muted">No card needed · Works with PDF, JPG and PNG · Parents get 50 free worksheets/month</span>
       </div>
       <div class="hero-art" aria-hidden="true">
         <div class="back"></div>
@@ -47,13 +50,57 @@
       </div>
     </section>
 
+    <section id="audience" class="section stack gap-24" aria-labelledby="audience-h">
+      <div class="stack gap-8">
+        <span class="label red">Built for classrooms &amp; study tables</span>
+        <h2 id="audience-h" class="h2">Choose how you use InkGrade.</h2>
+      </div>
+      <div class="role-grid">
+        <article id="teachers" class="role-card is-teacher">
+          <div class="stack gap-14">
+            <span class="pill-tag">If you are a Teacher</span>
+            <h3 class="serif" style="font-size:34px;line-height:1.1">Grade a whole class stack &amp; spot Monday's gaps.</h3>
+            <p class="small muted" style="line-height:1.65">Keep your own private classes, upload multi-student PDFs or photos, and turn raw papers into a register + topic heatmap.</p>
+            <ul class="role-list">
+              <li>Create your own classes &amp; rosters (plus 1 guided starter demo class)</li>
+              <li>Auto-match student names &amp; roll numbers from handwritten headers</li>
+              <li>Topic-by-student heatmap &amp; printable class reteach reports</li>
+              <li>Optional question paper / marking scheme upload for grounded grading</li>
+            </ul>
+          </div>
+          <div class="row gap-10" style="padding-top:8px">
+            <a href="login.html?role=teacher#signup" class="btn btn-navy">Teacher Sign Up →</a>
+            <a href="demo.html" class="btn">Try single sheet</a>
+          </div>
+        </article>
+
+        <article id="parents" class="role-card is-parent">
+          <div class="stack gap-14">
+            <span class="pill-tag red">If you are a Parent</span>
+            <h3 class="serif" style="font-size:34px;line-height:1.1">Help your child revise with real teacher feedback.</h3>
+            <p class="small muted" style="line-height:1.65">Add your children by name, snap a photo of tonight's homework or practice test, and let InkGrade explain every step clearly.</p>
+            <ul class="role-list">
+              <li>Add your own children &amp; organize graded sheets per child</li>
+              <li>Upload answer sheet + optional question paper for accurate marking</li>
+              <li>Interactive Spatial Red-Pen Viewer + ask-the-teacher Q&amp;A</li>
+              <li>Voice Tutor in English, हिन्दी, &amp; मराठी (up to 50 worksheets/month)</li>
+            </ul>
+          </div>
+          <div class="row gap-10" style="padding-top:8px">
+            <a href="login.html?role=parent#signup" class="btn btn-red">Parent Sign Up (50/mo) →</a>
+            <a href="parents.html" class="btn">Open Parent Portal</a>
+          </div>
+        </article>
+      </div>
+    </section>
+
     <section id="how" class="section stack gap-32" aria-labelledby="how-h">
       <h2 id="how-h" class="h2">How it works, in four lines.</h2>
       <ol class="steps">
-        <li><span class="n">01</span><span class="t">Set up your class</span><span class="d">Add students one by one, or import your class list from CSV or Excel in one go.</span></li>
-        <li><span class="n">02</span><span class="t">Create an assessment</span><span class="d">Name it, tag each question with its topic, and add the answer key if you have one.</span></li>
-        <li><span class="n">03</span><span class="t">Upload the stack</span><span class="d">One PDF or many photos. InkGrade reads the name on each sheet and asks you only when it can't.</span></li>
-        <li><span class="n">04</span><span class="t">See the gaps</span><span class="d">Marks land in your register. The report shows weak topics by student and writes a plain-English summary.</span></li>
+        <li><span class="n">01</span><span class="t">Set up your class or child</span><span class="d">Teachers create private classes or try the sample demo class. Parents add their children in two clicks.</span></li>
+        <li><span class="n">02</span><span class="t">Upload answer sheets</span><span class="d">Drop in a worksheet photo or PDF, and optionally attach a question paper or rubric.</span></li>
+        <li><span class="n">03</span><span class="t">Inspect exact red-pen feedback</span><span class="d">Every correct step gets a checkmark and every slip gets circled right beside the handwriting.</span></li>
+        <li><span class="n">04</span><span class="t">Listen &amp; see the gaps</span><span class="d">Play the spoken Teacher Tutor walkthrough or review topic heatmaps to plan what to practice next.</span></li>
       </ol>
     </section>
 
@@ -66,30 +113,71 @@
       <div class="card card-pad stack gap-10">
         <span class="label muted">Gaps</span>
         <span class="serif" style="font-size:28px;line-height:1.15">Know what to reteach on Monday.</span>
-        <span class="small" style="line-height:1.6">Topic-by-student grid and an AI summary of where the class is weakest.</span>
+        <span class="small" style="line-height:1.6">Topic-by-student grid and an AI summary of where the class or child is weakest.</span>
       </div>
       <div class="card card-pad stack gap-10">
         <span class="label muted">Languages</span>
         <span class="serif" style="font-size:28px;line-height:1.15">English, हिन्दी, मराठी.</span>
-        <span class="small" style="line-height:1.6">Reads handwriting and explains feedback in the language your students use.</span>
+        <span class="small" style="line-height:1.6">Reads handwriting and explains feedback in the language your family and students use.</span>
       </div>
     </section>
 
     <section id="schools" class="section card-navy band">
       <div class="stack gap-12" style="flex:1 1 420px">
         <h2 class="h2">Rolling out across a school?</h2>
-        <p class="soft" style="line-height:1.7">One admin account, every teacher's classes, and student data kept in your region. Zero retention of student handwriting biometrics, strict FERPA and GDPR compliance, and student exam scans are never used to train external AI models.</p>
+        <p class="soft" style="line-height:1.7">Bulk teacher provisioning, school-wide analytics, and student data kept in your region. Zero retention of handwriting biometrics, strict FERPA and GDPR compliance, and exam scans are never used to train external AI models.</p>
       </div>
-      <a href="mailto:support@inkgrade.ai" class="btn btn-light btn-lg">Talk to us about schools</a>
+      <button type="button" id="openSchoolModalBtn" class="btn btn-light btn-lg">Talk to us about schools</button>
     </section>
   </div>
 </main>
 
+<!-- School Rollout Inquiry Modal -->
+<div id="schoolInquiryModal" class="modal-backdrop" role="dialog" aria-modal="true" aria-labelledby="schoolModalH" hidden>
+  <div class="modal-card">
+    <div class="row between center">
+      <div class="stack gap-6">
+        <span class="label red">School Rollout Request</span>
+        <h2 id="schoolModalH" class="serif" style="font-size:32px;line-height:1.1">Bring InkGrade to your school</h2>
+      </div>
+      <button type="button" id="closeSchoolModalBtn" class="modal-close" aria-label="Close">×</button>
+    </div>
+    <p class="small muted">Share your school's details. Our rollout team at info@arcsolution.com and anandchawla16@gmail.com will receive your inquiry immediately.</p>
+    <form id="schoolInquiryForm" class="stack gap-14">
+      <div class="grid-fields">
+        <div class="field"><label for="inqSchool">School / Institution Name *</label><input id="inqSchool" class="input" required placeholder="e.g. St. Xavier High School"></div>
+        <div class="field"><label for="inqCity">City &amp; Board</label><input id="inqCity" class="input" placeholder="e.g. Pune · CBSE / ICSE"></div>
+      </div>
+      <div class="grid-fields">
+        <div class="field"><label for="inqName">Your Name &amp; Role *</label><input id="inqName" class="input" required placeholder="e.g. Meera Joshi, Principal"></div>
+        <div class="field"><label for="inqEmail">Official Email *</label><input id="inqEmail" type="email" class="input" required placeholder="principal@school.edu"></div>
+      </div>
+      <div class="grid-fields">
+        <div class="field"><label for="inqPhone">Phone / WhatsApp</label><input id="inqPhone" class="input" placeholder="+91 98..."></div>
+        <div class="field"><label for="inqTeachers">Teachers / Students</label><input id="inqTeachers" class="input" placeholder="e.g. 35 teachers, 1200 students"></div>
+      </div>
+      <div class="field"><label for="inqMessage">Rollout Goals or Notes</label><textarea id="inqMessage" class="textarea" placeholder="Classes, subjects, bulk teacher onboarding needs..."></textarea></div>
+      <div id="inqStatus" class="small" hidden></div>
+      <div class="row between center gap-12">
+        <a id="inqMailtoFallback" href="#" class="btn btn-link small" hidden>Send via your email app →</a>
+        <div class="row gap-10" style="margin-left:auto">
+          <button type="button" id="cancelSchoolModalBtn" class="btn">Cancel</button>
+          <button type="submit" id="submitSchoolBtn" class="btn btn-red">Send Rollout Inquiry</button>
+        </div>
+      </div>
+    </form>
+  </div>
+</div>
+
 <footer class="site-footer">
   <div class="wrap">
-    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="width:14px;height:20px"><span style="font-size:18px">InkGrade</span></a>
-    <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="height:20px;width:auto"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="parents.html">Parent Portal</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:info@arcsolution.com">Contact</a></span>
   </div>
 </footer>
+<script src="assets/firebase-config.js?v=firebase3"></script>
+<script src="assets/firebase-client.js?v=firebase3"></script>
+<script src="assets/app.js?v=firebase3"></script>
+<script>InkGrade.initHome();</script>
 </body>
 </html>

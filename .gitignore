@@ -27,3 +27,4 @@ Thumbs.db
 # Temporary runtime uploads
 uploads/*
 !uploads/.gitkeep
+school_inquiries.jsonl

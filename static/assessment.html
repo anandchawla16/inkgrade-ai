@@ -7,7 +7,7 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/styles.css?v=firebase3">
 </head>
 <body data-page="assessment">
 <header class="app-header">
@@ -34,7 +34,7 @@
 
         <div class="card">
           <div class="card-head"><span style="font-weight:600">Questions &amp; topics</span><span class="tiny muted">Topics power the gap report</span></div>
-          <div class="q-row head"><span>Q</span><span>Marks</span><span>Topic</span></div>
+          <div class="q-row head"><span>Q</span><span>Marks</span><span>Topic</span><span></span></div>
           <div id="questions"></div>
           <div class="row gap-12 center" style="padding:12px 18px">
             <button type="button" id="addQ" class="btn">＋ Add question</button>
@@ -50,7 +50,7 @@
       <aside class="side stack gap-16" aria-label="Upload" style="flex-basis:360px">
         <div class="card card-pad stack gap-10">
           <span style="font-weight:600">Question paper / answer key <span class="muted" style="font-weight:400">(optional)</span></span>
-          <label class="drop small" for="key"><span id="keyName">✓ fractions_key.pdf — replace</span><input id="key" type="file" accept=".pdf,image/*" class="sr-only"></label>
+          <label class="drop small" for="key"><span id="keyName">Attach question paper / answer key (optional)</span><input id="key" type="file" accept=".pdf,image/*" class="sr-only"></label>
         </div>
 
         <div class="card-navy card-pad stack gap-14">
@@ -70,12 +70,12 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="width:14px;height:20px"><span style="font-size:18px">InkGrade</span></a>
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="height:20px;width:auto"><span style="font-size:18px">InkGrade</span></a>
     <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
   </div>
 </footer>
-<script src="assets/firebase-config.js?v=firebase2"></script>
-<script src="assets/firebase-client.js?v=firebase2"></script>
-<script src="assets/app.js?v=firebase2"></script>
+<script src="assets/firebase-config.js?v=firebase3"></script>
+<script src="assets/firebase-client.js?v=firebase3"></script>
+<script src="assets/app.js?v=firebase3"></script>
 </body>
 </html>

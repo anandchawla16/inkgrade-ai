@@ -7,31 +7,44 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/styles.css?v=firebase3">
 </head>
 <body data-page="demo">
 <header class="site-header">
   <div class="wrap">
     <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
-    <span class="small" style="padding:6px 10px;border:1px solid #22305C">Demo · no sign-in needed</span>
+    <span class="small" style="padding:6px 10px;border:1px solid #22305C">Instant Single-Sheet Demo · No sign-in needed</span>
     <a href="login.html#signup" class="btn btn-navy">Create free account</a>
   </div>
 </header>
 
 <main class="page">
   <div class="wrap stack gap-28">
-    <h1 class="h1">Pick a sheet. <span class="italic red">Watch it get marked.</span></h1>
+    <h1 class="h1">Upload a sheet <span class="italic red">or pick a sample.</span></h1>
 
     <div class="row gap-28 start">
-      <section class="side stack gap-12" aria-label="Choose a sample" style="flex-basis:300px">
-        <span class="label">1 · Choose a sample sheet</span>
-        <div id="samples" class="stack gap-12"></div>
-        <label class="drop small" for="own">or try your own photo (PDF, JPG, PNG)
-          <input id="own" type="file" accept="image/*,.pdf" class="sr-only">
-        </label>
-        <p id="ownNote" class="small muted" hidden>In the demo we mark the sample sheets. <a href="login.html#signup">Create a free account</a> to mark your own.</p>
-        <button id="startBtn" type="button" class="btn btn-red btn-lg">2 · Mark this sheet →</button>
-        <button id="againBtn" type="button" class="btn btn-lg" hidden>Try another sheet</button>
+      <section class="side stack gap-14" aria-label="Upload or choose a sample" style="flex-basis:320px">
+        <div class="card card-pad stack gap-10">
+          <span class="label red">1 · Upload your worksheet</span>
+          <label class="drop small" for="own" id="ownDropLabel">
+            <strong id="ownDropTitle">Drop or choose answer sheet</strong>
+            <span class="tiny muted">JPG, PNG, WebP or PDF</span>
+            <input id="own" type="file" accept="image/*,.pdf" class="sr-only">
+          </label>
+          <label class="drop small" for="ownQp" id="ownQpLabel" style="min-height:42px;padding:8px">
+            <span id="ownQpTitle">+ Optional question paper / rubric</span>
+            <input id="ownQp" type="file" accept="image/*,.pdf" class="sr-only">
+          </label>
+          <p id="ownNote" class="small muted" hidden></p>
+        </div>
+
+        <button id="startBtn" type="button" class="btn btn-red btn-lg">Mark this sheet →</button>
+        <button id="againBtn" type="button" class="btn btn-lg" hidden>Mark another sheet</button>
+
+        <div class="stack gap-10" style="padding-top:6px">
+          <span class="label muted">Or try a sample sheet</span>
+          <div id="samples" class="stack gap-10"></div>
+        </div>
       </section>
 
       <section class="grow row gap-20 start" aria-label="Sheet" aria-live="polite">
@@ -40,11 +53,14 @@
             <span class="hand" style="font-size:26px">Name: <span id="stuName"></span></span>
             <span id="stuScore" class="score" style="font-size:50px" hidden></span>
           </div>
+          <div id="uploadPreviewWrap" hidden style="border:1px solid var(--line);background:#fff;padding:6px">
+            <img id="uploadPreviewImg" alt="Uploaded worksheet preview" style="width:100%;max-height:360px;object-fit:contain">
+          </div>
           <div id="lines" class="stack gap-14"></div>
         </div>
 
         <div class="stack gap-12" style="flex:1 1 260px;min-width:0">
-          <div id="panelPick" class="card card-pad small" style="line-height:1.6">This is the sheet as the student handed it in. Press <b>Mark this sheet</b> to see InkGrade read and mark it.</div>
+          <div id="panelPick" class="card card-pad small" style="line-height:1.6">Upload a photo/PDF above or pick a sample sheet, then click <b>Mark this sheet</b>.</div>
           <div id="panelMarking" class="card card-pad stack gap-12" hidden>
             <span class="label">Marking…</span>
             <div id="steps" class="stack gap-8"></div>
@@ -55,7 +71,8 @@
               <span id="fbText" class="serif" style="font-size:24px;line-height:1.2"></span>
               <span class="small" style="color:#C9CEE0">Weak topic: <span id="fbTopic"></span></span>
             </div>
-            <a href="login.html#signup" class="btn btn-red btn-lg">Do this for a whole class →</a>
+            <a id="canvasReviewBtn" href="viewer.html?single=1" class="btn btn-navy btn-lg">Open This Sheet in Spatial Viewer →</a>
+            <a href="login.html#signup" class="btn btn-red btn-lg">Save &amp; mark more sheets →</a>
           </div>
         </div>
       </section>
@@ -64,12 +81,12 @@
 </main>
 <footer class="site-footer">
   <div class="wrap">
-    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="width:14px;height:20px"><span style="font-size:18px">InkGrade</span></a>
-    <span class="row gap-16"><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:support@inkgrade.ai">Contact</a></span>
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="height:20px;width:auto"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="parents.html">Parent Portal</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:info@arcsolution.com">Contact</a></span>
   </div>
 </footer>
-<script src="assets/firebase-config.js?v=firebase2"></script>
-<script src="assets/firebase-client.js?v=firebase2"></script>
-<script src="assets/app.js?v=firebase2"></script>
+<script src="assets/firebase-config.js?v=firebase3"></script>
+<script src="assets/firebase-client.js?v=firebase3"></script>
+<script src="assets/app.js?v=firebase3"></script>
 </body>
 </html>

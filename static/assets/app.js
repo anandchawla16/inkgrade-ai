@@ -9,40 +9,80 @@
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
 
   var DEFAULT_CLASSES = [
-    { id: '7b', name: '7B', grade: 'Grade 7', subject: 'Math', tests: 6, note: 'Fractions Quiz · 2 sheets to check' },
-    { id: '7a', name: '7A', grade: 'Grade 7', subject: 'Math', tests: 6, note: 'All marked' },
-    { id: '6a', name: '6A', grade: 'Grade 6', subject: 'Hindi', tests: 4, note: 'Dictation Ch. 4 · report ready' }
+    { id: 'demo-7b', name: 'Sample Demo 7B', grade: 'Grade 7', subject: 'Math', isDemo: true, tests: 1, note: 'Sample demo class · explore or create your own' }
   ];
   var DEFAULT_STUDENTS = {
-    '7b': [
+    'demo-7b': [
       { roll: '01', name: 'Aarav Mehta', email: 'mehta.family@example.com' },
       { roll: '02', name: 'Alex Miller', email: '' },
-      { roll: '03', name: 'Diya Kulkarni', email: 'kulkarni.r@example.com' },
-      { roll: '04', name: 'Ishaan Rao', email: '' },
-      { roll: '05', name: 'Kabir Shah', email: 'shah.home@example.com' },
-      { roll: '06', name: 'Meera Iyer', email: '' }
+      { roll: '03', name: 'Diya Kulkarni', email: 'kulkarni.r@example.com' }
     ]
   };
-  var DEFAULT_COUNTS = { '7b': 6, '7a': 32, '6a': 31 };
+  var DEFAULT_COUNTS = { 'demo-7b': 3 };
 
   var DEFAULT_RESULTS_ROWS = [
     ['Aarav Mehta', 'x', 'v', 'v', 'v', 'x'],
     ['Alex Miller', 'x', 'v', 'v', 'x', 'x'],
-    ['Diya Kulkarni', 'v', 'v', 'v', 'v', 'v'],
-    ['Ishaan Rao', 'x', 'v', 'v', 'v', 'v'],
-    ['Kabir Shah', 'v', 'v', 'x', 'v', 'x'],
-    ['Meera Iyer', 'x', 'v', 'v', 'v', 'v']
+    ['Diya Kulkarni', 'v', 'v', 'v', 'v', 'v']
   ];
   var DEFAULT_UNNAMED = [
-    { id: 'u1', scrawl: 'N… P~tel', hint: 'Looks like “Naina Patel”', guess: 'Naina Patel', marks: ['x', 'v', 'v', 'v', 'x'] },
-    { id: 'u2', scrawl: '(name torn off)', hint: 'No name on page 1', guess: '', marks: ['v', 'v', 'v', 'x', 'v'] }
+    { id: 'u1', scrawl: 'N… P~tel', hint: 'Looks like “Naina Patel”', guess: 'Naina Patel', marks: ['x', 'v', 'v', 'v', 'x'] }
+  ];
+
+  var DEFAULT_ASSESSMENTS = [
+    {
+      id: 'demo_asm_fractions',
+      title: 'Sample Fractions Quiz',
+      classId: 'demo-7b',
+      date: '2026-11-27',
+      questions: [
+        { marks: 1, topic: 'Adding unlike fractions' },
+        { marks: 1, topic: 'Multiplying fractions' },
+        { marks: 1, topic: 'Simplifying' },
+        { marks: 1, topic: 'Subtracting fractions' },
+        { marks: 1, topic: 'Dividing fractions' }
+      ],
+      resultsRows: [
+        { student: 'Aarav Mehta', marks: ['x', 'v', 'v', 'v', 'x'] },
+        { student: 'Alex Miller', marks: ['x', 'v', 'v', 'x', 'x'] },
+        { student: 'Diya Kulkarni', marks: ['v', 'v', 'v', 'v', 'v'] }
+      ],
+      unnamedSheets: []
+    }
+  ];
+
+  var DEFAULT_SUBMISSIONS = [
+    {
+      id: 'demo_sub_alex',
+      title: 'Sample Demo: Alex Miller — Math Worksheet',
+      student_name: 'Alex Miller',
+      subject: 'Mathematics (Grade 7)',
+      overall_score: '2 / 5 (40%)',
+      summary: 'Sample demo sheet: Good progress on multiplying and simplifying fractions. Practise finding common denominators before adding unlike fractions.',
+      image_url: '/test_sheets/math_grade7_algebra.png',
+      portal: 'teacher',
+      annotations: [
+        { question_number: '1', student_answer: '2/6', expected_answer: '3/4', status: 'incorrect', feedback: 'Add using common denominator 4 instead of adding denominators.', bbox: [220, 120, 320, 700] }
+      ]
+    },
+    {
+      id: 'demo_sub_aarav',
+      title: 'Sample Demo: Aarav Mehta — Class 9 Sheet',
+      student_name: 'Aarav Mehta',
+      subject: 'Fractions & Linear Equations',
+      overall_score: '1 / 3 (33%)',
+      summary: 'Sample demo sheet: Problem 3 is 100% correct (-6)*(-4)+(-5) = 19! Review sign transposition in Problem 2 and common denominators in Problem 1.',
+      image_url: '/test_sheets/user_math_photo.jpg',
+      portal: 'teacher',
+      annotations: []
+    }
   ];
 
   // In-memory cache for current page lifecycle (backed by Firestore, never localStorage)
   var mem = {
     classes: null,
     studentsByClass: {},
-    currentClassId: '7b'
+    currentClassId: 'demo-7b'
   };
 
   function isJunkStudent(s) {
@@ -86,7 +126,7 @@
     var user = await fb.requireAuth('login.html');
     if (!user) return null;
     try {
-      await fb.ensureStarterWorkspace(DEFAULT_CLASSES, DEFAULT_STUDENTS);
+      await fb.ensureStarterWorkspace(DEFAULT_CLASSES, DEFAULT_STUDENTS, DEFAULT_ASSESSMENTS, DEFAULT_SUBMISSIONS);
     } catch (err) {
       console.warn('Starter workspace seed skipped:', err);
     }
@@ -106,7 +146,7 @@
     input.addEventListener('change', function () { input.dispatchEvent(new CustomEvent('files', { detail: input.files })); });
   }
 
-  /* ---------------- Demo (Public Landing Demo) ---------------- */
+  /* ---------------- Demo (Instant Single-Sheet Upload + Sample Demo) ---------------- */
   function initDemo() {
     var data = [
       { id: 'math_grade7_algebra.png', title: 'Fractions · Grade 7', meta: '5 questions · Math', student: 'Alex Miller', score: '2/5', topic: 'Adding unlike fractions',
@@ -124,131 +164,250 @@
     ];
     var labels = ['Straightening the photo', 'Reading the handwriting', 'Checking each step', 'Marking in red ink'];
     var picked = 0, stage = 'pick', step = 0, timer = null;
+    var uploadedFile = null, uploadedQpFile = null, uploadedPreviewUrl = '', gradedCustomResult = null;
+
+    function buildUploadPreview(file) {
+      uploadedPreviewUrl = '';
+      if (!file || !file.type || file.type.indexOf('image/') !== 0) {
+        render();
+        return;
+      }
+      var reader = new FileReader();
+      reader.onload = function () {
+        uploadedPreviewUrl = reader.result || '';
+        render();
+      };
+      reader.readAsDataURL(file);
+    }
 
     function render() {
-      var cur = data[picked];
+      var cur = uploadedFile && gradedCustomResult ? gradedCustomResult : (uploadedFile ? {
+        id: 'custom-upload',
+        student: uploadedFile.name.replace(/\.[^.]+$/, ''),
+        score: '',
+        topic: 'Handwritten Worksheet',
+        summary: '',
+        qs: []
+      } : data[picked]);
+
       $('#samples').innerHTML = data.map(function (d, i) {
-        return '<button type="button" class="sample" data-i="' + i + '" aria-pressed="' + (i === picked) + '"><span style="display:block;font-weight:600">' + esc(d.title) + '</span><span class="small muted" style="display:block;margin-top:4px">' + esc(d.meta) + '</span></button>';
+        return '<button type="button" class="sample" data-i="' + i + '" aria-pressed="' + (!uploadedFile && i === picked) + '"><span style="display:block;font-weight:600">' + esc(d.title) + '</span><span class="small muted" style="display:block;margin-top:4px">' + esc(d.meta) + '</span></button>';
       }).join('');
-      $('#stuName').textContent = cur.student;
-      $('#stuScore').textContent = cur.score;
+
+      $('#stuName').textContent = cur.student || 'Student';
+      $('#stuScore').textContent = cur.score || '';
       $('#stuScore').hidden = stage !== 'done';
-      $('#lines').innerHTML = cur.qs.map(function (q) {
+
+      var previewWrap = $('#uploadPreviewWrap');
+      var previewImg = $('#uploadPreviewImg');
+      if (previewWrap && previewImg) {
+        if (uploadedFile && uploadedPreviewUrl) {
+          previewImg.src = uploadedPreviewUrl;
+          previewWrap.hidden = false;
+        } else {
+          previewWrap.hidden = true;
+        }
+      }
+
+      $('#lines').innerHTML = (cur.qs || []).map(function (q) {
         return '<div class="qline"><span class="p">' + esc(q[0]) + '</span><span class="a">' + esc(q[1]) + '</span><span class="m">' + (stage === 'done' ? esc(q[2]) : '') + '</span></div>';
-      }).join('');
+      }).join('') || (uploadedFile && stage === 'pick' ? '<div class="small muted">Ready to grade <strong>' + esc(uploadedFile.name) + '</strong>. Click <b>Mark this sheet →</b> on the left.</div>' : '');
+
       $('#steps').innerHTML = labels.map(function (l, i) {
         return '<div class="progress-step' + (i <= step ? ' on' : '') + '"><span class="dot">' + (i < step ? '✓' : i === step ? '●' : '○') + '</span><span>' + esc(l) + '</span></div>';
       }).join('');
+
       $('#panelPick').hidden = stage !== 'pick';
       $('#panelMarking').hidden = stage !== 'marking';
       $('#panelDone').hidden = stage !== 'done';
       $('#startBtn').hidden = stage !== 'pick';
       $('#againBtn').hidden = stage !== 'done';
-      $('#fbName').textContent = cur.student;
-      $('#fbText').textContent = cur.summary;
-      $('#fbTopic').textContent = cur.topic;
+      $('#fbName').textContent = cur.student || 'Student';
+      $('#fbText').textContent = cur.summary || '';
+      $('#fbTopic').textContent = cur.topic || 'General review';
 
       var canvasBtn = $('#canvasReviewBtn');
-      if (!canvasBtn && $('#panelDone')) {
-        canvasBtn = document.createElement('a');
-        canvasBtn.id = 'canvasReviewBtn';
-        canvasBtn.className = 'btn btn-outline-light';
-        canvasBtn.style.marginTop = '8px';
-        canvasBtn.style.width = '100%';
-        canvasBtn.style.textAlign = 'center';
-        canvasBtn.style.textDecoration = 'none';
-        canvasBtn.style.fontSize = '13px';
-        canvasBtn.textContent = '🔍 Inspect in Spatial Canvas Reviewer →';
-        $('#panelDone').querySelector('.card-navy').appendChild(canvasBtn);
-      }
       if (canvasBtn) {
-        canvasBtn.href = 'viewer.html?sample=' + encodeURIComponent(cur.id);
+        if (uploadedFile && gradedCustomResult && gradedCustomResult.raw) {
+          canvasBtn.href = 'viewer.html?single=1&demo=1';
+          canvasBtn.onclick = function () {
+            try {
+              sessionStorage.setItem('inkgrade_demo_single', JSON.stringify(gradedCustomResult.raw));
+            } catch (_) {}
+          };
+        } else {
+          canvasBtn.href = 'viewer.html?sample=' + encodeURIComponent(cur.id) + '&single=1';
+          canvasBtn.onclick = null;
+        }
       }
     }
 
+    wireDrop($('#ownDropLabel'), $('#own'));
+    wireDrop($('#ownQpLabel'), $('#ownQp'));
+
     $('#samples').addEventListener('click', function (e) {
       var b = e.target.closest('.sample'); if (!b) return;
-      clearInterval(timer); picked = +b.dataset.i; stage = 'pick'; step = 0; render();
+      clearInterval(timer);
+      uploadedFile = null;
+      gradedCustomResult = null;
+      uploadedPreviewUrl = '';
+      if ($('#ownDropTitle')) $('#ownDropTitle').textContent = 'Drop or choose answer sheet';
+      if ($('#ownNote')) $('#ownNote').hidden = true;
+      picked = +b.dataset.i; stage = 'pick'; step = 0; render();
     });
-    $('#startBtn').addEventListener('click', function () {
+
+    $('#own').addEventListener('files', function (e) {
+      var file = (e.detail && e.detail[0]) || (this.files && this.files[0]);
+      if (!file) return;
+      clearInterval(timer);
+      uploadedFile = file;
+      gradedCustomResult = null;
+      stage = 'pick';
+      step = 0;
+      if ($('#ownDropTitle')) $('#ownDropTitle').textContent = 'Selected: ' + file.name;
+      if ($('#ownNote')) {
+        $('#ownNote').innerHTML = 'Ready: <strong>' + esc(file.name) + '</strong>. Click <b>Mark this sheet →</b> to evaluate.';
+        $('#ownNote').hidden = false;
+      }
+      buildUploadPreview(file);
+    });
+
+    if ($('#ownQp')) {
+      $('#ownQp').addEventListener('files', function (e) {
+        var f = (e.detail && e.detail[0]) || (this.files && this.files[0]);
+        uploadedQpFile = f || null;
+        if ($('#ownQpTitle')) {
+          $('#ownQpTitle').textContent = f ? ('QP attached: ' + f.name) : '+ Optional question paper / rubric';
+        }
+      });
+    }
+
+    $('#startBtn').addEventListener('click', async function () {
+      clearInterval(timer);
       stage = 'marking'; step = 0; render();
       timer = setInterval(function () {
-        step++;
-        if (step >= labels.length) { clearInterval(timer); stage = 'done'; }
-        render();
-      }, 550);
-    });
-    $('#againBtn').addEventListener('click', function () { picked = (picked + 1) % data.length; stage = 'pick'; step = 0; render(); });
-    $('#own').addEventListener('change', function () {
-      var file = this.files && this.files[0];
-      if (file) {
-        $('#ownNote').innerHTML = 'Photo selected: <strong>' + esc(file.name) + '</strong>. Press <b>2 · Mark this sheet</b> to evaluate with Gemini!';
-        $('#ownNote').hidden = false;
-        $('#startBtn').onclick = function () {
-          stage = 'marking'; step = 0; render();
-          var formData = new FormData();
-          formData.append('files', file);
-          var doFetch = (window.InkGradeFirebase && window.InkGradeFirebase.authFetch) ? window.InkGradeFirebase.authFetch : fetch;
-          doFetch('/api/grade', { method: 'POST', body: formData })
-            .then(function (res) { return res.json(); })
-            .then(function (result) {
-              clearInterval(timer);
-              stage = 'done';
-              var customQs = [];
-              if (result.annotations && result.annotations.length) {
-                result.annotations.forEach(function (ann, idx) {
-                  customQs.push(['Q' + (ann.question_number || (idx + 1)), ann.student_answer || ann.extracted_text || 'Work', (ann.status === 'correct' ? '✓' : '✗ → ' + (ann.expected_answer || 'Check'))]);
-                });
-              } else {
-                customQs = [['1. Worksheet Analysis', 'Evaluated', '✓']];
-              }
-              data.push({
-                id: result.pages && result.pages[0] ? result.pages[0].image_url : 'user_math_photo.jpg',
-                title: '📷 Uploaded: ' + file.name,
-                meta: (result.subject || 'Custom') + ' · ' + (result.overall_score || 'Marked'),
-                student: result.student_name || 'Student',
-                score: result.overall_score || 'Marked',
-                topic: 'Custom Exam',
-                summary: result.summary || 'Exam processed with Gemini spatial vision.',
-                qs: customQs
-              });
-              picked = data.length - 1;
-              render();
-            })
-            .catch(function () {
-              clearInterval(timer);
-              stage = 'done';
-              render();
-            });
-        };
+        if (step < labels.length - 1) { step++; render(); }
+      }, 500);
+
+      if (!uploadedFile) {
+        setTimeout(function () {
+          clearInterval(timer);
+          step = labels.length;
+          stage = 'done';
+          render();
+        }, 1600);
+        return;
       }
+
+      try {
+        var formData = new FormData();
+        formData.append('files', uploadedFile);
+        if (uploadedQpFile) formData.append('question_paper', uploadedQpFile);
+        var doFetch = (window.InkGradeFirebase && window.InkGradeFirebase.authFetch) ? window.InkGradeFirebase.authFetch : fetch;
+        var res = await doFetch('/api/grade', { method: 'POST', body: formData });
+        var result = await res.json();
+        clearInterval(timer);
+        if (!res.ok) throw new Error((result && result.detail) || 'Grading failed.');
+
+        if (uploadedPreviewUrl) {
+          result.preview_data_url = uploadedPreviewUrl;
+          if (Array.isArray(result.pages) && result.pages[0]) {
+            result.pages[0].preview_data_url = uploadedPreviewUrl;
+          }
+        }
+        var customQs = [];
+        if (Array.isArray(result.annotations)) {
+          result.annotations.forEach(function (ann, idx) {
+            customQs.push([
+              'Q' + (ann.question_number || (idx + 1)),
+              ann.student_answer || ann.extracted_text || 'Work',
+              ann.status === 'correct' ? '✓' : ('✗ → ' + (ann.expected_answer || 'Check'))
+            ]);
+          });
+        }
+        gradedCustomResult = {
+          id: 'custom-upload',
+          title: uploadedFile.name,
+          student: result.student_name || uploadedFile.name.replace(/\.[^.]+$/, ''),
+          score: result.overall_score || 'Marked',
+          topic: result.subject || 'Uploaded Worksheet',
+          summary: result.summary || 'Evaluated by InkGrade AI.',
+          qs: customQs,
+          raw: result
+        };
+        try {
+          sessionStorage.setItem('inkgrade_demo_single', JSON.stringify(result));
+        } catch (_) {}
+        stage = 'done';
+        step = labels.length;
+        render();
+      } catch (err) {
+        clearInterval(timer);
+        stage = 'pick';
+        if ($('#ownNote')) {
+          $('#ownNote').innerHTML = '<span class="issue">' + esc(err.message || 'Could not evaluate this file.') + '</span>';
+          $('#ownNote').hidden = false;
+        }
+        render();
+      }
+    });
+
+    $('#againBtn').addEventListener('click', function () {
+      clearInterval(timer);
+      uploadedFile = null;
+      gradedCustomResult = null;
+      uploadedPreviewUrl = '';
+      if ($('#own')) $('#own').value = '';
+      if ($('#ownDropTitle')) $('#ownDropTitle').textContent = 'Drop or choose answer sheet';
+      if ($('#ownNote')) $('#ownNote').hidden = true;
+      picked = (picked + 1) % data.length;
+      stage = 'pick'; step = 0;
+      render();
     });
     render();
   }
 
-  /* ---------------- Login (Firebase Auth Only) ---------------- */
+  /* ---------------- Login (Firebase Auth + Role Routing) ---------------- */
   function initLogin() {
     var mode = location.hash === '#signup' ? 'up' : 'in';
+    var qRole = (getQueryParam('role') || '').toLowerCase();
+    var selectedRole = qRole === 'parent' ? 'parent' : 'teacher';
     var fb = fbReady();
+
+    function targetLandingForRole(role) {
+      return String(role || '').toLowerCase() === 'parent' ? 'parents.html' : 'classes.html';
+    }
 
     function render() {
       var up = mode === 'up';
       $('#tabIn').setAttribute('aria-selected', String(!up));
       $('#tabUp').setAttribute('aria-selected', String(up));
       $('#nameField').hidden = !up;
+      if ($('#roleWrap')) $('#roleWrap').hidden = !up;
       $('#forgot').hidden = up;
       $('#authCta').textContent = up ? 'Create my account →' : 'Sign in →';
       $('#pw').setAttribute('autocomplete', up ? 'new-password' : 'current-password');
+      if ($('#roleTeacherBtn')) $('#roleTeacherBtn').setAttribute('aria-pressed', String(selectedRole === 'teacher'));
+      if ($('#roleParentBtn')) $('#roleParentBtn').setAttribute('aria-pressed', String(selectedRole === 'parent'));
+      if ($('#em')) $('#em').placeholder = selectedRole === 'parent' ? 'parent@email.com' : 'you@school.edu';
     }
 
+    if ($('#roleTeacherBtn')) $('#roleTeacherBtn').addEventListener('click', function () { selectedRole = 'teacher'; render(); });
+    if ($('#roleParentBtn')) $('#roleParentBtn').addEventListener('click', function () { selectedRole = 'parent'; render(); });
+
     if (fb) {
-      fb.init().then(function (info) {
+      fb.init().then(async function (info) {
         var notice = $('#firebaseNotice');
         if (!info.enabled && notice) {
           notice.textContent = 'Firebase SDK is not configured. Check static/assets/firebase-config.js.';
           notice.hidden = false;
         } else if (info.enabled && info.user) {
-          location.replace('classes.html');
+          try {
+            var prefs = await fb.getPreferences();
+            location.replace(targetLandingForRole(prefs.role || qRole || 'teacher'));
+          } catch (_) {
+            location.replace(targetLandingForRole(qRole || 'teacher'));
+          }
         }
       });
     }
@@ -264,9 +423,16 @@
 
       var btn = $('#authCta');
       btn.disabled = true;
-      var op = mode === 'up' ? fb.signUpEmail(nm, em, pw) : fb.signInEmail(em, pw);
-      op.then(function () {
-        location.href = 'classes.html';
+      var op = mode === 'up'
+        ? fb.signUpEmail(nm, em, pw, { role: selectedRole })
+        : fb.signInEmail(em, pw);
+      op.then(async function () {
+        if (mode === 'up') {
+          location.href = targetLandingForRole(selectedRole);
+        } else {
+          var prefs = await fb.getPreferences().catch(function () { return {}; });
+          location.href = targetLandingForRole(prefs.role || qRole || 'teacher');
+        }
       }).catch(function (authErr) {
         btn.disabled = false;
         err.style.color = '';
@@ -281,8 +447,9 @@
         var err = $('#formError');
         err.hidden = true;
         googleBtn.disabled = true;
-        fb.signInGoogle().then(function () {
-          location.href = 'classes.html';
+        fb.signInGoogle(mode === 'up' ? { role: selectedRole } : null).then(async function () {
+          var prefs = await fb.getPreferences().catch(function () { return {}; });
+          location.href = targetLandingForRole(prefs.role || (mode === 'up' ? selectedRole : qRole) || 'teacher');
         }).catch(function (authErr) {
           googleBtn.disabled = false;
           err.style.color = '';
@@ -327,12 +494,14 @@
       $('#classGrid').innerHTML = list.length ? list.map(function (c) {
         var n = (counts && typeof counts[c.id] === 'number') ? counts[c.id] : (DEFAULT_COUNTS[c.id] || 0);
         var tCount = (testCounts && typeof testCounts[c.id] === 'number' && testCounts[c.id] > 0) ? testCounts[c.id] : (c.tests || 0);
+        var badge = c.isDemo ? '<span class="pill-tag red" style="font-size:10px">Sample Demo</span>' : '';
         return '<div class="class-card" style="position:relative">' +
           '<button type="button" class="btn-del" data-del-class="' + esc(c.id) + '" title="Delete class ' + esc(c.name) + '" aria-label="Delete class ' + esc(c.name) + '" style="position:absolute;top:10px;right:10px;z-index:2">✕</button>' +
           '<a href="students.html?class=' + encodeURIComponent(c.id) + '" style="display:flex;flex:1;text-decoration:none;color:inherit">' +
           '<span class="spine" aria-hidden="true"></span><span class="body">' +
+          badge +
           '<span class="label muted">' + esc(c.grade) + ' · ' + esc(c.subject) + '</span>' +
-          '<span class="name">' + esc(c.name) + '</span>' +
+          '<span class="name" style="font-size:34px">' + esc(c.name) + '</span>' +
           '<span class="row between small" style="margin-top:auto"><span>' + n + ' students</span><span>' + tCount + ' assessments</span></span>' +
           '<span class="small red">' + esc(c.note || '') + '</span></span></a></div>';
       }).join('') : '<div class="card card-pad small muted">No classes yet. Click “＋ Create a class” to add one.</div>';
@@ -392,7 +561,7 @@
     var fb = fbReady();
     var prefs = await fb.getPreferences();
     var allClasses = await fb.loadClasses();
-    var id = getQueryParam('class') || prefs.currentClassId || (allClasses[0] && allClasses[0].id) || '7b';
+    var id = getQueryParam('class') || prefs.currentClassId || (allClasses[0] && allClasses[0].id) || 'demo-7b';
     mem.currentClassId = id;
     await fb.savePreferences({ currentClassId: id });
 
@@ -448,7 +617,7 @@
     var resetBtn = $('#resetRosterBtn');
     if (resetBtn) {
       resetBtn.addEventListener('click', async function () {
-        var defaultList = (DEFAULT_STUDENTS[id] || DEFAULT_STUDENTS['7b']).map(function (s) { return Object.assign({}, s); });
+        var defaultList = (DEFAULT_STUDENTS[id] || DEFAULT_STUDENTS['demo-7b']).map(function (s) { return Object.assign({}, s); });
         await persistRoster(defaultList);
         showNotice('✓ Restored ' + cls.name + ' in Firestore (' + defaultList.length + ' students).');
       });
@@ -587,38 +756,53 @@
     if (!user) return;
 
     var fb = fbReady();
-    var topics = ['Adding unlike fractions', 'Subtracting fractions', 'Multiplying fractions', 'Dividing fractions', 'Simplifying', 'Word problems'];
+    var topics = [
+      'Adding unlike fractions', 'Subtracting fractions', 'Multiplying fractions', 'Dividing fractions', 'Simplifying',
+      'Linear equations', 'Order of operations (PEMDAS)', 'Word problems',
+      'Capitalization & punctuation', 'Subject-verb agreement', 'Verb tense & irregular verbs', 'Spelling & homophones', 'Grammar & comprehension'
+    ];
     var qs = [
       { marks: 1, topic: 'Adding unlike fractions' }, { marks: 1, topic: 'Multiplying fractions' }, { marks: 1, topic: 'Simplifying' },
       { marks: 1, topic: 'Subtracting fractions' }, { marks: 1, topic: 'Dividing fractions' }
     ];
-    var files = [{ name: '7B_stack_scan.pdf', pages: 48 }];
+    var files = [];
 
     function renderQs() {
-      $('#questions').innerHTML = qs.map(function (q, i) {
+      var dl = '<datalist id="topicSuggestions">' + topics.map(function (t) { return '<option value="' + esc(t) + '">'; }).join('') + '</datalist>';
+      $('#questions').innerHTML = dl + qs.map(function (q, i) {
+        var delBtn = qs.length > 1
+          ? '<button type="button" class="btn-del" data-del-q="' + i + '" title="Remove question Q' + (i + 1) + '" aria-label="Remove Q' + (i + 1) + '">✕</button>'
+          : '<span></span>';
         return '<div class="q-row"><span class="qn">Q' + (i + 1) + '</span>' +
           '<label class="sr-only" for="qm' + i + '">Marks for Q' + (i + 1) + '</label><input id="qm' + i + '" data-i="' + i + '" data-k="marks" class="input" type="number" min="0" value="' + q.marks + '" style="min-height:40px;width:70px">' +
-          '<label class="sr-only" for="qt' + i + '">Topic for Q' + (i + 1) + '</label><select id="qt' + i + '" data-i="' + i + '" data-k="topic" class="input tag" style="min-height:40px;width:auto">' +
-          topics.map(function (t) { return '<option' + (t === q.topic ? ' selected' : '') + '>' + esc(t) + '</option>'; }).join('') + '</select></div>';
+          '<label class="sr-only" for="qt' + i + '">Topic for Q' + (i + 1) + '</label><input id="qt' + i + '" list="topicSuggestions" data-i="' + i + '" data-k="topic" class="input tag" value="' + esc(q.topic) + '" placeholder="Type Maths or English topic…" style="min-height:40px;width:100%">' +
+          delBtn + '</div>';
       }).join('');
     }
+    $('#questions').addEventListener('click', function (e) {
+      var b = e.target.closest('[data-del-q]');
+      if (!b || qs.length <= 1) return;
+      qs.splice(+b.dataset.delQ, 1);
+      renderQs();
+    });
     function renderFiles() {
-      var pages = files.reduce(function (t, f) { return t + f.pages; }, 0);
-      $('#fileList').innerHTML = files.map(function (f) { return '<span class="file-row"><span>' + esc(f.name) + '</span><span style="color:#C9CEE0">' + f.pages + (f.pages === 1 ? ' page' : ' pages') + '</span></span>'; }).join('');
-      $('#markBtn').textContent = 'Mark ' + pages + ' pages →';
+      $('#fileList').innerHTML = files.length
+        ? files.map(function (f) { return '<span class="file-row"><span>' + esc(f.name) + '</span><span style="color:#C9CEE0">' + (f.pages || 1) + ((f.pages || 1) === 1 ? ' page' : ' pages') + '</span></span>'; }).join('')
+        : '<span class="tiny" style="color:#C9CEE0">No sheets dropped yet — upload student worksheets or click Mark to use class roster.</span>';
+      $('#markBtn').textContent = files.length ? ('Mark ' + files.length + ' uploaded sheet' + (files.length === 1 ? '' : 's') + ' →') : 'Create & mark assessment →';
     }
-    $('#questions').addEventListener('change', function (e) {
+    $('#questions').addEventListener('input', function (e) {
       var el = e.target; if (!el.dataset.k) return;
       qs[+el.dataset.i][el.dataset.k] = el.dataset.k === 'marks' ? +el.value : el.value;
     });
-    $('#addQ').addEventListener('click', function () { qs.push({ marks: 1, topic: topics[0] }); renderQs(); });
+    $('#addQ').addEventListener('click', function () { qs.push({ marks: 1, topic: qs[0] ? qs[0].topic : topics[0] }); renderQs(); });
 
     var input = $('#sheets');
     wireDrop($('#sheetDrop'), input);
     input.addEventListener('files', function (e) {
       Array.prototype.forEach.call(e.detail || [], function (f) {
-        if (!/\.(pdf|jpe?g|png)$/i.test(f.name)) return;
-        files.push({ name: f.name, pages: 1 });
+        if (!/\.(pdf|jpe?g|png|webp)$/i.test(f.name)) return;
+        files.push({ name: f.name, pages: 1, fileObj: f });
       });
       renderFiles();
     });
@@ -631,7 +815,7 @@
       var box = $('#savedAssessments');
       if (!box) return;
       if (!savedList.length) {
-        box.innerHTML = '<span class="small muted">No saved assessments yet. Click “Mark pages →” on the right to save your first assessment to Firebase.</span>';
+        box.innerHTML = '<span class="small muted">No saved assessments yet. Click “Mark” on the right to save your first assessment to Firebase.</span>';
         return;
       }
       box.innerHTML = savedList.map(function (a) {
@@ -666,31 +850,99 @@
       if (isSavingAssessment) return;
       isSavingAssessment = true;
       var markBtn = $('#markBtn');
-      if (markBtn) { markBtn.disabled = true; markBtn.textContent = 'Saving…'; }
-      var classId = $('#ac') ? $('#ac').value : '7b';
+      if (markBtn) { markBtn.disabled = true; markBtn.textContent = 'Marking sheets…'; }
+
+      var classId = $('#ac') ? $('#ac').value : 'demo-7b';
       var stuList = cleanStudentList(await fb.loadStudents(classId) || []);
       var qLen = qs.length || 5;
-      var initialRows = (stuList.length ? stuList : DEFAULT_STUDENTS['7b']).map(function (s, idx) {
-        var base = DEFAULT_RESULTS_ROWS[idx] ? DEFAULT_RESULTS_ROWS[idx].slice(1) : [];
-        var marks = [];
-        for (var qi = 0; qi < qLen; qi++) {
-          marks.push(base[qi] || (qi % 3 === 0 ? 'x' : 'v'));
-        }
-        return { student: s.name, marks: marks };
-      });
+      var qpInput = $('#key');
+      var qpFile = (qpInput && qpInput.files && qpInput.files[0]) ? qpInput.files[0] : null;
+      var uploadedFiles = files.filter(function (f) { return Boolean(f.fileObj); });
 
-      var payload = {
-        title: $('#at').value || 'Fractions Quiz',
-        classId: classId,
-        date: $('#ad') ? $('#ad').value : '2026-11-27',
-        questions: qs,
-        files: files,
-        resultsRows: initialRows,
-        unnamedSheets: DEFAULT_UNNAMED.map(function (u) {
+      var realRows = [];
+      var submissionIdsByStudent = {};
+      var unnamedList = [];
+
+      if (uploadedFiles.length > 0) {
+        for (var fi = 0; fi < uploadedFiles.length; fi++) {
+          var item = uploadedFiles[fi];
+          if (markBtn) markBtn.textContent = 'Marking ' + (fi + 1) + ' / ' + uploadedFiles.length + '…';
+          try {
+            var formData = new FormData();
+            formData.append('files', item.fileObj);
+            if (qpFile) formData.append('question_paper', qpFile);
+            var [gradeRes, previewUrl] = await Promise.all([
+              fb.authFetch('/api/grade', { method: 'POST', body: formData }),
+              fb.compressImageToDataUrl(item.fileObj, 1000, 0.72)
+            ]);
+            var graded = await gradeRes.json();
+            var subId = 'tsub_' + Date.now().toString(36) + '_' + fi;
+            var fnLower = String(item.name || '').toLowerCase();
+            var fnMatch = stuList.filter(function (s) {
+              var firstToken = String(s.name || '').trim().toLowerCase().split(/\s+/)[0];
+              return firstToken && firstToken.length > 2 && fnLower.indexOf(firstToken) !== -1;
+            })[0];
+            var matchedName = graded.student_name && graded.student_name !== 'Student Exam'
+              ? graded.student_name
+              : ((fnMatch && fnMatch.name) || (stuList[fi] && stuList[fi].name) || item.name.replace(/\.[^.]+$/, ''));
+
+            var subPayload = Object.assign({}, graded, {
+              id: subId,
+              portal: 'teacher',
+              classId: classId,
+              assessmentTitle: $('#at').value || 'Assessment',
+              student_name: matchedName,
+              subject: $('#at').value || graded.subject || 'Assessment',
+              title: matchedName + ' — ' + ($('#at').value || item.name),
+              preview_data_url: previewUrl || '',
+              createdAt: Date.now()
+            });
+            if (Array.isArray(subPayload.pages) && subPayload.pages[0] && previewUrl) {
+              subPayload.pages[0].preview_data_url = previewUrl;
+            }
+            await fb.saveSubmission(subPayload);
+            submissionIdsByStudent[matchedName] = subId;
+
+            var anns = Array.isArray(graded.annotations) ? graded.annotations : [];
+            var marks = [];
+            for (var qi = 0; qi < qLen; qi++) {
+              if (anns[qi]) {
+                marks.push(anns[qi].status === 'correct' ? 'v' : 'x');
+              } else {
+                marks.push(graded.api_key_needed ? '?' : 'v');
+              }
+            }
+            realRows.push({ student: matchedName, marks: marks, submissionId: subId, status: graded.overall_score || '' });
+          } catch (gradeErr) {
+            var fallbackName = (stuList[fi] && stuList[fi].name) || item.name;
+            realRows.push({ student: fallbackName, marks: new Array(qLen).fill('?'), status: 'Error' });
+          }
+        }
+      } else {
+        realRows = (stuList.length ? stuList : DEFAULT_STUDENTS['demo-7b']).map(function (s, idx) {
+          var base = DEFAULT_RESULTS_ROWS[idx] ? DEFAULT_RESULTS_ROWS[idx].slice(1) : [];
+          var marks = [];
+          for (var qi = 0; qi < qLen; qi++) {
+            marks.push(base[qi] || (qi % 3 === 0 ? 'x' : 'v'));
+          }
+          return { student: s.name, marks: marks };
+        });
+        unnamedList = DEFAULT_UNNAMED.map(function (u) {
           var uMarks = [];
           for (var qi = 0; qi < qLen; qi++) uMarks.push((u.marks && u.marks[qi]) || 'v');
           return Object.assign({}, u, { marks: uMarks });
-        })
+        });
+      }
+
+      var payload = {
+        title: $('#at').value || 'Assessment',
+        classId: classId,
+        date: $('#ad') ? $('#ad').value : new Date().toISOString().slice(0, 10),
+        questions: qs,
+        files: files.map(function (f) { return { name: f.name, pages: f.pages || 1 }; }),
+        resultsRows: realRows,
+        submissionIdsByStudent: submissionIdsByStudent,
+        unnamedSheets: unnamedList
       };
       var savedId = await fb.saveAssessment(payload);
       var targetCls = classList.filter(function (c) { return c.id === classId; })[0];
@@ -728,7 +980,7 @@
     var activeAssessment = (targetId && assessments.filter(function (a) { return a.id === targetId; })[0]) || assessments[0];
 
     if (!activeAssessment) {
-      var classId = (allClasses[0] && allClasses[0].id) || '7b';
+      var classId = (allClasses[0] && allClasses[0].id) || 'demo-7b';
       var stuList = cleanStudentList(await fb.loadStudents(classId) || []);
       activeAssessment = {
         id: 'asm_default_fractions',
@@ -742,7 +994,7 @@
           { marks: 1, topic: 'Subtracting fractions' },
           { marks: 1, topic: 'Dividing fractions' }
         ],
-        resultsRows: (stuList.length ? stuList : DEFAULT_STUDENTS['7b']).map(function (s, idx) {
+        resultsRows: (stuList.length ? stuList : DEFAULT_STUDENTS['demo-7b']).map(function (s, idx) {
           var marks = DEFAULT_RESULTS_ROWS[idx] ? DEFAULT_RESULTS_ROWS[idx].slice(1) : ['v', 'v', 'v', 'v', 'v'];
           return { student: s.name, marks: marks };
         }),
@@ -784,7 +1036,7 @@
     var rows = normalizeRows(activeAssessment.resultsRows);
     var qCount = (activeAssessment.questions && activeAssessment.questions.length) || (rows[0] ? Math.max(1, rows[0].length - 1) : 5);
     var unnamed = activeAssessment.unnamedSheets || [];
-    var classRoster = await fb.loadStudents(activeAssessment.classId || '7b') || [];
+    var classRoster = await fb.loadStudents(activeAssessment.classId || 'demo-7b') || [];
     var roster = ['Naina Patel', 'Rohan Das', 'Sara Khan', 'Vivaan Joshi'];
 
     async function persistAssessmentState() {
@@ -802,14 +1054,18 @@
       }
       if ($('#avgTotal')) $('#avgTotal').textContent = '/' + qCount;
 
+      var subMap = activeAssessment.submissionIdsByStudent || {};
       $('#register').innerHTML = rows.map(function (r, ri) {
         var marks = r.slice(1, qCount + 1);
         while (marks.length < qCount) marks.push('v');
         var total = marks.filter(function (m) { return m === 'v'; }).length;
         var sampleKey = ri === 0 ? 'user_math_photo.jpg' : ri === 2 ? 'roll37_class9' : ri === 1 ? 'math_grade7_algebra.png' : 'english_grade5_grammar.png';
+        var subId = subMap[r[0]];
+        var sheetHref = subId ? ('viewer.html?submission=' + encodeURIComponent(subId) + '&single=1') : ('viewer.html?sample=' + sampleKey + '&single=1');
         return '<tr><td>' + esc(r[0]) + '</td>' + marks.map(function (m, qi) {
-          return '<td class="' + (m === 'v' ? '' : 'x') + '"><button type="button" data-r="' + ri + '" data-q="' + (qi + 1) + '" aria-label="' + esc(r[0]) + ' Q' + (qi + 1) + ': ' + (m === 'v' ? 'right' : 'wrong') + '. Click to change." style="border:0;background:none;font:inherit;color:inherit;cursor:pointer;min-width:36px;min-height:40px">' + (m === 'v' ? '✓' : '✗') + '</button></td>';
-        }).join('') + '<td class="total">' + total + '</td><td class="link"><a href="viewer.html?sample=' + sampleKey + '" title="Open Spatial Canvas with Red Pen Annotations">sheet ✍️</a></td></tr>';
+          var markChar = m === 'v' ? '✓' : (m === '?' ? '?' : '✗');
+          return '<td class="' + (m === 'v' ? '' : 'x') + '"><button type="button" data-r="' + ri + '" data-q="' + (qi + 1) + '" aria-label="' + esc(r[0]) + ' Q' + (qi + 1) + ': ' + (m === 'v' ? 'right' : m === '?' ? 'ungraded' : 'wrong') + '. Click to change." style="border:0;background:none;font:inherit;color:inherit;cursor:pointer;min-width:36px;min-height:40px">' + markChar + '</button></td>';
+        }).join('') + '<td class="total">' + total + '</td><td class="link"><a href="' + sheetHref + '" title="Open Spatial Canvas with Red Pen Annotations">sheet ✍️</a></td></tr>';
       }).join('');
 
       var sum = rows.reduce(function (t, r) { return t + r.slice(1, qCount + 1).filter(function (m) { return m === 'v'; }).length; }, 0);
@@ -919,7 +1175,7 @@
     var band = function (v) { return v < 40 ? 'hm0' : v < 70 ? 'hm1' : v < 90 ? 'hm2' : 'hm3'; };
 
     function renderReport() {
-      var classId = fc ? fc.value : (classList[0] && classList[0].id) || '7b';
+      var classId = fc ? fc.value : (classList[0] && classList[0].id) || 'demo-7b';
       var cls = classList.filter(function (c) { return c.id === classId; })[0] || classList[0] || DEFAULT_CLASSES[0];
       if ($('#reportHeading')) $('#reportHeading').textContent = 'Where ' + cls.name + ' is stuck.';
 
@@ -1003,6 +1259,7 @@
       }).join('');
 
       var cols = topicList.map(function (t) { return t[0]; });
+      $('#heat').style.setProperty('--cols', String(cols.length || 1));
       $('#heat').innerHTML = '<div class="heat-row head"><span></span>' + cols.map(function (c) { return '<span>' + esc(c.split(' ').slice(0, 2).join(' ')) + '</span>'; }).join('') + '</div>' +
         stuNames.map(function (sName) {
           return '<div class="heat-row"><span class="small">' + esc(sName) + '</span>' + cols.map(function (t) {
@@ -1045,7 +1302,587 @@
     });
   }
 
-  var pages = { demo: initDemo, login: initLogin, classes: initClasses, students: initStudents, assessment: initAssessment, results: initResults, reports: initReports };
+  /* ---------------- Home (School Rollout Inquiry Modal) ---------------- */
+  var _homeDone = false;
+  function initHome() {
+    if (_homeDone) return;
+    _homeDone = true;
+    var modal = $('#schoolInquiryModal');
+    var openBtn = $('#openSchoolModalBtn');
+    var closeBtn = $('#closeSchoolModalBtn');
+    var cancelBtn = $('#cancelSchoolModalBtn');
+    var form = $('#schoolInquiryForm');
+    if (!modal || !openBtn || !form) return;
+
+    var fb = fbReady();
+    if (fb) fb.init();
+
+    function openModal() {
+      modal.hidden = false;
+      var first = $('#inqSchool');
+      if (first) first.focus();
+    }
+    function closeModal() {
+      modal.hidden = true;
+    }
+
+    openBtn.addEventListener('click', openModal);
+    if (closeBtn) closeBtn.addEventListener('click', closeModal);
+    if (cancelBtn) cancelBtn.addEventListener('click', closeModal);
+    modal.addEventListener('click', function (e) {
+      if (e.target === modal) closeModal();
+    });
+
+    form.addEventListener('submit', async function (e) {
+      e.preventDefault();
+      var submitBtn = $('#submitSchoolBtn');
+      var statusEl = $('#inqStatus');
+      var mailtoEl = $('#inqMailtoFallback');
+      var payload = {
+        school_name: ($('#inqSchool') && $('#inqSchool').value || '').trim(),
+        city: ($('#inqCity') && $('#inqCity').value || '').trim(),
+        contact_name: ($('#inqName') && $('#inqName').value || '').trim(),
+        contact_email: ($('#inqEmail') && $('#inqEmail').value || '').trim(),
+        phone: ($('#inqPhone') && $('#inqPhone').value || '').trim(),
+        teacher_count: ($('#inqTeachers') && $('#inqTeachers').value || '').trim(),
+        message: ($('#inqMessage') && $('#inqMessage').value || '').trim()
+      };
+      if (!payload.school_name || !payload.contact_name || !payload.contact_email) {
+        if (statusEl) { statusEl.className = 'small issue'; statusEl.textContent = 'Please fill school name, contact name, and email.'; statusEl.hidden = false; }
+        return;
+      }
+
+      if (submitBtn) { submitBtn.disabled = true; submitBtn.textContent = 'Sending…'; }
+      try {
+        var res = await fetch('/api/school-inquiry', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload)
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error((data && data.detail) || 'Failed to save inquiry.');
+
+        if (fb && fb.isEnabled()) {
+          try {
+            await fb.saveSchoolInquiry({
+              id: data.id,
+              schoolName: payload.school_name,
+              city: payload.city,
+              contactName: payload.contact_name,
+              contactEmail: payload.contact_email,
+              phone: payload.phone,
+              teacherCount: payload.teacher_count,
+              message: payload.message,
+              emailSent: Boolean(data.email_sent),
+              recipients: ['info@arcsolution.com', 'anandchawla16@gmail.com'],
+              createdAt: new Date().toISOString(),
+              status: 'new'
+            });
+          } catch (_) {}
+        }
+
+        if (statusEl) {
+          statusEl.className = 'ok-note small';
+          statusEl.innerHTML = '<strong>Inquiry saved!</strong> Details recorded for <b>info@arcsolution.com</b> and <b>anandchawla16@gmail.com</b>' +
+            (data.email_sent ? ' and email notification dispatched.' : '.');
+          statusEl.hidden = false;
+        }
+        if (mailtoEl && data.mailto_url) {
+          mailtoEl.href = data.mailto_url;
+          mailtoEl.hidden = false;
+        }
+        form.reset();
+      } catch (err) {
+        if (statusEl) {
+          statusEl.className = 'small issue';
+          statusEl.textContent = err.message || 'Could not submit inquiry.';
+          statusEl.hidden = false;
+        }
+      } finally {
+        if (submitBtn) { submitBtn.disabled = false; submitBtn.textContent = 'Send Rollout Inquiry'; }
+      }
+    });
+  }
+
+  /* ---------------- Parent Portal (Children + 50/Month Limit) ---------------- */
+  var _parentsDone = false;
+  async function initParents() {
+    if (_parentsDone) return;
+    _parentsDone = true;
+    var fb = fbReady();
+    if (!fb) return;
+    var user = await fb.requireAuth('login.html?role=parent');
+    if (!user) return;
+
+    var children = [];
+    var submissions = [];
+    var usage = { month: '', sheetsCount: 0, limit: 50, remaining: 50 };
+    var activeResult = null;
+    var currentAudio = null;
+
+    function updateQuotaUi() {
+      var used = Number(usage.sheetsCount || 0);
+      var lim = Number(usage.limit || 50);
+      var rem = Math.max(0, lim - used);
+      var pct = Math.min(100, Math.round((used / lim) * 100));
+      if ($('#parentQuotaText')) $('#parentQuotaText').textContent = used + ' / ' + lim + ' sheets';
+      if ($('#parentQuotaSub')) $('#parentQuotaSub').textContent = rem + ' worksheet' + (rem === 1 ? '' : 's') + ' remaining this month';
+      if ($('#parentQuotaBar')) {
+        $('#parentQuotaBar').style.width = pct + '%';
+        $('#parentQuotaBar').className = used >= 45 ? 'warn' : '';
+      }
+      var atLimit = used >= lim;
+      if ($('#parentLimitBanner')) $('#parentLimitBanner').hidden = !atLimit;
+      if ($('#parentGradeBtn')) $('#parentGradeBtn').disabled = atLimit;
+    }
+
+    function renderChildrenUi() {
+      if ($('#childrenCountBadge')) $('#childrenCountBadge').textContent = children.length + ' added';
+      if ($('#childrenList')) {
+        $('#childrenList').innerHTML = children.length ? children.map(function (c) {
+          return '<div class="row between center gap-8" style="padding:8px 10px;border:1px solid var(--rule);background:var(--paper)">' +
+            '<div><strong>' + esc(c.name) + '</strong>' + (c.grade ? ' <span class="tiny muted">(' + esc(c.grade) + ')</span>' : '') + '</div>' +
+            '<button type="button" class="btn-del" data-del-child="' + esc(c.id) + '" title="Remove child">✕</button>' +
+            '</div>';
+        }).join('') : '<span class="small muted">No children added yet. Add a child below to get started.</span>';
+      }
+      if ($('#parentChildSelect')) {
+        var prev = $('#parentChildSelect').value;
+        $('#parentChildSelect').innerHTML = children.length
+          ? children.map(function (c) {
+            return '<option value="' + esc(c.id) + '">' + esc(c.name) + (c.grade ? ' (' + esc(c.grade) + ')' : '') + '</option>';
+          }).join('')
+          : '<option value="">Add a child above first…</option>';
+        if (prev && children.some(function (c) { return c.id === prev; })) $('#parentChildSelect').value = prev;
+      }
+      if ($('#historyChildFilter')) {
+        var prevF = $('#historyChildFilter').value || 'all';
+        $('#historyChildFilter').innerHTML = '<option value="all">All children</option>' + children.map(function (c) {
+          return '<option value="' + esc(c.id) + '">' + esc(c.name) + '</option>';
+        }).join('');
+        $('#historyChildFilter').value = prevF;
+      }
+    }
+
+    function renderHistory() {
+      var filterId = ($('#historyChildFilter') && $('#historyChildFilter').value) || 'all';
+      var parentSubs = (submissions || []).filter(function (s) {
+        if (s.portal !== 'parent' && !s.childId) return false;
+        if (filterId !== 'all' && s.childId !== filterId) return false;
+        return true;
+      });
+      if (!$('#parentHistoryList')) return;
+      $('#parentHistoryList').innerHTML = parentSubs.length ? parentSubs.map(function (s) {
+        return '<div class="card-pad row between center gap-12" style="border-bottom:1px solid var(--rule)">' +
+          '<div class="stack gap-4">' +
+          '<div class="row gap-8 center"><strong>' + esc(s.childName || s.student_name || 'Child') + '</strong>' +
+          (s.subject ? '<span class="tiny muted">· ' + esc(s.subject) + '</span>' : '') +
+          '<span class="pill-tag red" style="font-size:10px">' + esc(s.overall_score || 'Marked') + '</span></div>' +
+          '<span class="tiny muted">' + esc((s.summary || '').slice(0, 120)) + '</span>' +
+          '</div>' +
+          '<div class="row gap-8 center">' +
+          '<a class="btn btn-navy" style="min-height:36px;padding:0 12px;font-size:12px" href="viewer.html?submission=' + encodeURIComponent(s.id) + '&single=1&role=parent">Red-Pen &amp; Voice →</a>' +
+          '<button type="button" class="btn-del" data-del-psub="' + esc(s.id) + '" title="Delete worksheet">✕</button>' +
+          '</div></div>';
+      }).join('') : '<div class="card-pad small muted">No graded child worksheets yet. Upload one on the left to start!</div>';
+    }
+
+    function showActiveResult(sub) {
+      activeResult = sub;
+      if ($('#parentResultEmpty')) $('#parentResultEmpty').hidden = true;
+      if ($('#parentResultCard')) $('#parentResultCard').hidden = false;
+      if ($('#pResChildLabel')) $('#pResChildLabel').textContent = (sub.childName || sub.student_name || 'Child') + (sub.childGrade ? ' · ' + sub.childGrade : '');
+      if ($('#pResTitle')) $('#pResTitle').textContent = sub.subject || 'Graded Worksheet';
+      if ($('#pResScore')) $('#pResScore').textContent = sub.overall_score || '';
+      if ($('#pResSummary')) $('#pResSummary').textContent = sub.summary || '';
+      var imgEl = $('#pResImg');
+      if (imgEl) {
+        imgEl.onerror = function () {
+          imgEl.onerror = null;
+          if (sub.preview_data_url) imgEl.src = sub.preview_data_url;
+        };
+        imgEl.src = sub.preview_data_url || sub.image_url || '';
+      }
+      var langSel = $('#parentVoiceSelect') ? $('#parentVoiceSelect').value : 'en-male';
+      var scriptText = langSel.indexOf('hi') === 0 ? (sub.voice_script_hi || sub.voice_script || sub.summary)
+        : langSel.indexOf('mr') === 0 ? (sub.voice_script_mr || sub.voice_script || sub.summary)
+        : (sub.voice_script || sub.summary);
+      if ($('#parentVoiceScript')) $('#parentVoiceScript').textContent = scriptText || '';
+      if ($('#parentSpatialBtn')) {
+        $('#parentSpatialBtn').href = 'viewer.html?submission=' + encodeURIComponent(sub.id) + '&single=1&role=parent';
+      }
+      if ($('#parentAskReply')) { $('#parentAskReply').hidden = true; $('#parentAskReply').textContent = ''; }
+    }
+
+    async function refreshAll() {
+      var res = await Promise.all([fb.loadChildren(), fb.loadSubmissions(), fb.getMonthlyUsage()]);
+      children = res[0] || [];
+      submissions = res[1] || [];
+      usage = res[2] || usage;
+      renderChildrenUi();
+      updateQuotaUi();
+      renderHistory();
+      if (!activeResult) {
+        var firstParent = submissions.filter(function (s) { return s.portal === 'parent' || s.childId; })[0];
+        if (firstParent) showActiveResult(firstParent);
+      }
+    }
+
+    wireDrop($('#parentAnsLabel'), $('#parentAnsFile'));
+    wireDrop($('#parentQpLabel'), $('#parentQpFile'));
+
+    if ($('#parentAnsFile')) {
+      $('#parentAnsFile').addEventListener('files', function (e) {
+        var f = (e.detail && e.detail[0]) || (this.files && this.files[0]);
+        if ($('#parentAnsName')) $('#parentAnsName').textContent = f ? ('Selected: ' + f.name) : 'Drop or choose answer sheet';
+      });
+    }
+    if ($('#parentQpFile')) {
+      $('#parentQpFile').addEventListener('files', function (e) {
+        var f = (e.detail && e.detail[0]) || (this.files && this.files[0]);
+        if ($('#parentQpName')) $('#parentQpName').textContent = f ? ('QP attached: ' + f.name) : '+ Attach question paper (PDF or Image)';
+      });
+    }
+
+    if ($('#addChildForm')) {
+      $('#addChildForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var name = ($('#childNameInput') && $('#childNameInput').value || '').trim();
+        var grade = ($('#childGradeInput') && $('#childGradeInput').value || '').trim();
+        if (!name) return;
+        await fb.saveChild({ name: name, grade: grade, createdAt: Date.now() });
+        $('#childNameInput').value = '';
+        if ($('#childGradeInput')) $('#childGradeInput').value = '';
+        children = await fb.loadChildren() || [];
+        renderChildrenUi();
+      });
+    }
+
+    if ($('#childrenList')) {
+      $('#childrenList').addEventListener('click', async function (e) {
+        var btn = e.target.closest('[data-del-child]');
+        if (!btn) return;
+        await fb.deleteChild(btn.dataset.delChild);
+        children = await fb.loadChildren() || [];
+        renderChildrenUi();
+      });
+    }
+
+    if ($('#historyChildFilter')) $('#historyChildFilter').addEventListener('change', renderHistory);
+
+    if ($('#parentHistoryList')) {
+      $('#parentHistoryList').addEventListener('click', async function (e) {
+        var btn = e.target.closest('[data-del-psub]');
+        if (!btn) return;
+        await fb.deleteSubmission(btn.dataset.delPsub);
+        submissions = await fb.loadSubmissions() || [];
+        renderHistory();
+      });
+    }
+
+    if ($('#parentGradeForm')) {
+      $('#parentGradeForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var errEl = $('#parentError');
+        errEl.hidden = true;
+
+        var childId = $('#parentChildSelect') ? $('#parentChildSelect').value : '';
+        var childObj = children.filter(function (c) { return c.id === childId; })[0];
+        if (!childObj) {
+          errEl.textContent = 'Please add and select a child first.';
+          errEl.hidden = false;
+          return;
+        }
+        var ansFile = $('#parentAnsFile') && $('#parentAnsFile').files && $('#parentAnsFile').files[0];
+        if (!ansFile) {
+          errEl.textContent = 'Please choose an answer sheet photo or PDF to mark.';
+          errEl.hidden = false;
+          return;
+        }
+        var freshUsage = await fb.getMonthlyUsage();
+        if (freshUsage.sheetsCount >= freshUsage.limit) {
+          usage = freshUsage;
+          updateQuotaUi();
+          errEl.textContent = 'Monthly limit of 50 sheets reached for this month.';
+          errEl.hidden = false;
+          return;
+        }
+
+        var btn = $('#parentGradeBtn');
+        btn.disabled = true;
+        btn.textContent = 'Grading worksheet…';
+        try {
+          var formData = new FormData();
+          formData.append('files', ansFile);
+          formData.append('portal', 'parent');
+          var qpFile = $('#parentQpFile') && $('#parentQpFile').files && $('#parentQpFile').files[0];
+          if (qpFile) formData.append('question_paper', qpFile);
+
+          var [gradeRes, previewUrl] = await Promise.all([
+            fb.authFetch('/api/grade', { method: 'POST', body: formData }),
+            fb.compressImageToDataUrl(ansFile, 1000, 0.72)
+          ]);
+          var graded = await gradeRes.json();
+          if (!gradeRes.ok) throw new Error((graded && graded.detail) || 'Failed to grade worksheet.');
+
+          var subjectInput = ($('#parentSubjectInput') && $('#parentSubjectInput').value || '').trim();
+          var subPayload = Object.assign({}, graded, {
+            id: 'psub_' + Date.now().toString(36),
+            portal: 'parent',
+            childId: childObj.id,
+            childName: childObj.name,
+            childGrade: childObj.grade || '',
+            student_name: childObj.name,
+            subject: subjectInput || graded.subject || 'Worksheet',
+            title: childObj.name + ' — ' + (subjectInput || graded.subject || ansFile.name),
+            preview_data_url: previewUrl || '',
+            createdAt: Date.now()
+          });
+          if (Array.isArray(subPayload.pages) && subPayload.pages[0] && previewUrl) {
+            subPayload.pages[0].preview_data_url = previewUrl;
+          }
+
+          await fb.saveSubmission(subPayload);
+          if (!graded.api_key_needed) {
+            var nextUsage = await fb.incrementMonthlyUsage();
+            if (nextUsage) usage = nextUsage;
+          }
+          updateQuotaUi();
+
+          submissions = await fb.loadSubmissions() || [];
+          renderHistory();
+          showActiveResult(subPayload);
+          $('#parentAnsFile').value = '';
+          if ($('#parentAnsName')) $('#parentAnsName').textContent = 'Drop or choose answer sheet';
+          if ($('#parentQpFile')) $('#parentQpFile').value = '';
+          if ($('#parentQpName')) $('#parentQpName').textContent = '+ Attach question paper (PDF or Image)';
+        } catch (err) {
+          errEl.textContent = err.message || 'Worksheet grading failed.';
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = usage.sheetsCount >= usage.limit;
+          btn.textContent = 'Mark Child\'s Sheet →';
+        }
+      });
+    }
+
+    if ($('#parentVoiceSelect')) {
+      $('#parentVoiceSelect').addEventListener('change', function () {
+        if (activeResult) showActiveResult(activeResult);
+      });
+    }
+
+    if ($('#parentSpeakBtn')) {
+      $('#parentSpeakBtn').addEventListener('click', async function () {
+        if (!activeResult) return;
+        var voice = ($('#parentVoiceSelect') && $('#parentVoiceSelect').value) || 'en-male';
+        var lang = voice.split('-')[0] || 'en';
+        var text = lang === 'hi' ? (activeResult.voice_script_hi || activeResult.summary)
+          : lang === 'mr' ? (activeResult.voice_script_mr || activeResult.summary)
+          : (activeResult.voice_script || activeResult.summary);
+        if (!text) return;
+        var btn = this;
+        if (currentAudio) { currentAudio.pause(); currentAudio = null; }
+        btn.disabled = true;
+        btn.textContent = 'Loading voice…';
+        try {
+          var res = await fb.authFetch('/api/tts', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ text: text, language: lang, voice_name: voice })
+          });
+          var data = await res.json();
+          if (data && data.audio_base64) {
+            currentAudio = new Audio('data:' + (data.mime_type || 'audio/mp3') + ';base64,' + data.audio_base64);
+            currentAudio.play();
+          } else if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+          }
+        } catch (_) {
+          if ('speechSynthesis' in window) {
+            window.speechSynthesis.cancel();
+            window.speechSynthesis.speak(new SpeechSynthesisUtterance(text));
+          }
+        } finally {
+          btn.disabled = false;
+          btn.textContent = '🔊 Play Voice Feedback';
+        }
+      });
+    }
+
+    if ($('#parentAskForm')) {
+      $('#parentAskForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        if (!activeResult) return;
+        var q = ($('#parentAskInput') && $('#parentAskInput').value || '').trim();
+        if (!q) return;
+        var replyEl = $('#parentAskReply');
+        var btn = $('#parentAskBtn');
+        var voice = ($('#parentVoiceSelect') && $('#parentVoiceSelect').value) || 'en-male';
+        var lang = voice.split('-')[0] || 'en';
+        btn.disabled = true;
+        replyEl.textContent = 'Thinking like a teacher…';
+        replyEl.hidden = false;
+        try {
+          var res = await fb.authFetch('/api/ask-teacher', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ user_query: q, worksheet_context: activeResult, language: lang })
+          });
+          var data = await res.json();
+          replyEl.textContent = (data && (data.reply || data.answer || data.response)) || 'Try reviewing the circled steps together.';
+          $('#parentAskInput').value = '';
+        } catch (err) {
+          replyEl.textContent = 'Could not reach Teacher Q&A right now.';
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    }
+
+    await refreshAll();
+  }
+
+  /* ---------------- Super Admin Portal ---------------- */
+  var _adminDone = false;
+  async function initAdmin() {
+    if (_adminDone) return;
+    _adminDone = true;
+    var fb = fbReady();
+    if (!fb) return;
+    var user = await fb.requireAuth('login.html');
+    if (!user) return;
+
+    if (!fb.isSuperAdmin(user)) {
+      if ($('#adminContent')) $('#adminContent').hidden = true;
+      if ($('#adminDenied')) $('#adminDenied').hidden = false;
+      if ($('#adminDeniedUser')) $('#adminDeniedUser').textContent = 'Currently signed in as: ' + (user.email || user.uid);
+      return;
+    }
+
+    if ($('#adminDenied')) $('#adminDenied').hidden = true;
+    if ($('#adminContent')) $('#adminContent').hidden = false;
+
+    function renderOverview(data) {
+      var m = data.metrics || {};
+      var users = data.users || [];
+      var inqs = data.inquiries || [];
+      if ($('#kpiTotalUsers')) $('#kpiTotalUsers').textContent = String(m.total_users || 0);
+      if ($('#kpiUsersSubmitted')) $('#kpiUsersSubmitted').textContent = String(m.users_submitted_sheets || 0);
+      if ($('#kpiTotalSubmissions')) $('#kpiTotalSubmissions').textContent = String(m.total_submissions || 0);
+      if ($('#kpiInquiries')) $('#kpiInquiries').textContent = String(inqs.length || 0);
+      if ($('#bdTeachers')) $('#bdTeachers').textContent = String(m.teachers_count || 0);
+      if ($('#bdParents')) $('#bdParents').textContent = String(m.parents_count || 0);
+      if ($('#bdAssessments')) $('#bdAssessments').textContent = String(m.total_assessments || 0);
+      var rate = m.total_users ? Math.round(((m.users_submitted_sheets || 0) / m.total_users) * 100) : 0;
+      if ($('#bdActivation')) $('#bdActivation').textContent = rate + '%';
+
+      if ($('#adminInquiriesTable')) {
+        $('#adminInquiriesTable').innerHTML = inqs.length ? '<table class="register" style="min-width:720px;font-family:var(--mono)"><thead><tr><th>School</th><th>Contact</th><th>City / Staff</th><th>Email Sent</th><th>Notes</th></tr></thead><tbody>' +
+          inqs.map(function (r) {
+            return '<tr><td style="font-size:13px"><strong>' + esc(r.schoolName || '') + '</strong></td>' +
+              '<td style="font-family:var(--mono);font-size:12px;text-align:left">' + esc(r.contactName || '') + '<br><span class="muted">' + esc(r.contactEmail || '') + (r.phone ? ' · ' + esc(r.phone) : '') + '</span></td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + esc(r.city || '-') + '<br>' + esc(r.teacherCount || r.studentCount || '-') + '</td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + (r.emailSent ? '✓ Sent' : 'Saved') + '</td>' +
+              '<td style="font-family:var(--mono);font-size:12px;text-align:left">' + esc(r.message || '-') + '</td></tr>';
+          }).join('') + '</tbody></table>' : '<div class="card-pad small muted">No school rollout inquiries submitted yet.</div>';
+      }
+
+      if ($('#adminUsersTable')) {
+        $('#adminUsersTable').innerHTML = users.length ? '<table class="register" style="min-width:720px;font-family:var(--mono)"><thead><tr><th>User</th><th>Role</th><th>School</th><th>Classes</th><th>Assessments</th><th>Sheets Submitted</th></tr></thead><tbody>' +
+          users.map(function (u) {
+            return '<tr><td style="font-size:13px"><strong>' + esc(u.name || u.email || u.uid) + '</strong><br><span class="tiny muted">' + esc(u.email || u.uid) + '</span></td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + esc(u.role || 'teacher') + '</td>' +
+              '<td style="font-family:var(--mono);font-size:12px">' + esc(u.schoolName || '-') + '</td>' +
+              '<td style="font-family:var(--mono);font-size:14px">' + (u.classesCount || 0) + '</td>' +
+              '<td style="font-family:var(--mono);font-size:14px">' + (u.assessmentsCount || 0) + '</td>' +
+              '<td class="total" style="font-family:var(--mono);font-size:14px">' + (u.submissionsCount || 0) + '</td></tr>';
+          }).join('') + '</tbody></table>' : '<div class="card-pad small muted">No users found yet.</div>';
+      }
+    }
+
+    async function loadAdminData() {
+      var usedServer = false;
+      try {
+        var res = await fb.authFetch('/api/admin/overview');
+        if (res.ok) {
+          var payload = await res.json();
+          if (payload && payload.admin_sdk_configured) {
+            if ($('#adminSdkNotice')) $('#adminSdkNotice').hidden = true;
+            renderOverview(payload);
+            usedServer = true;
+          }
+        }
+      } catch (_) {}
+
+      if (!usedServer) {
+        if ($('#adminSdkNotice')) $('#adminSdkNotice').hidden = false;
+        try {
+          var fsData = await fb.loadAdminAnalytics();
+          renderOverview(fsData);
+        } catch (err) {
+          if ($('#adminUsersTable')) $('#adminUsersTable').innerHTML = '<div class="card-pad small issue">' + esc(err.message || 'Could not load admin analytics.') + '</div>';
+        }
+      }
+    }
+
+    if ($('#refreshAdminBtn')) $('#refreshAdminBtn').addEventListener('click', loadAdminData);
+
+    if ($('#bulkTeacherForm')) {
+      $('#bulkTeacherForm').addEventListener('submit', async function (e) {
+        e.preventDefault();
+        var errEl = $('#bulkTeacherErr');
+        var resBox = $('#bulkTeacherResult');
+        errEl.hidden = true;
+        resBox.hidden = true;
+
+        var school = ($('#bulkSchoolName') && $('#bulkSchoolName').value || '').trim();
+        var raw = ($('#bulkTeacherLines') && $('#bulkTeacherLines').value || '').trim();
+        var teachers = raw.split(/\r?\n/).map(function (line) {
+          var parts = line.split(',').map(function (s) { return s.trim(); });
+          return { name: parts[0] || '', email: parts[1] || '', password: parts[2] || '' };
+        }).filter(function (t) { return t.email || t.name; });
+
+        if (!school || !teachers.length) {
+          errEl.textContent = 'Enter a school name and at least one "Name, email" line.';
+          errEl.hidden = false;
+          return;
+        }
+        var btn = $('#bulkCreateBtn');
+        btn.disabled = true;
+        btn.textContent = 'Provisioning…';
+        try {
+          var res = await fb.authFetch('/api/admin/bulk-teachers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ school_name: school, teachers: teachers })
+          });
+          var data = await res.json();
+          if (!res.ok) throw new Error((data && data.detail) || 'Bulk provisioning failed.');
+          resBox.innerHTML = '<strong>Created ' + data.createdCount + ' / ' + data.totalRequested + ' accounts for ' + esc(data.schoolName) + ':</strong>' +
+            (data.results || []).map(function (r) {
+              return '<div class="tiny">' + (r.status === 'created'
+                ? ('✓ ' + esc(r.name) + ' (' + esc(r.email) + ') · Temp password: <code>' + esc(r.tempPassword) + '</code>')
+                : ('✗ ' + esc(r.email || r.name) + ': ' + esc(r.detail))) + '</div>';
+            }).join('');
+          resBox.hidden = false;
+          await loadAdminData();
+        } catch (err) {
+          errEl.textContent = err.message || 'Bulk creation failed.';
+          errEl.hidden = false;
+        } finally {
+          btn.disabled = false;
+          btn.textContent = 'Create Teacher Accounts →';
+        }
+      });
+    }
+
+    await loadAdminData();
+  }
+
+  var pages = { home: initHome, demo: initDemo, login: initLogin, classes: initClasses, students: initStudents, assessment: initAssessment, results: initResults, reports: initReports, parents: initParents, admin: initAdmin };
+  window.InkGrade = { initHome: initHome, initParents: initParents, initAdmin: initAdmin };
   var page = document.body.dataset.page;
   if (pages[page]) pages[page]();
 })();

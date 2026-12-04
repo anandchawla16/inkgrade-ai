@@ -7,6 +7,8 @@
   'use strict';
 
   var SDK_VERSION = '10.14.1';
+  var SUPER_ADMIN_EMAILS = ['info@arcsolution.com', 'anandchawla16@gmail.com'];
+  var PARENT_MONTHLY_LIMIT = 50;
   var state = {
     initialized: false,
     enabled: false,
@@ -133,6 +135,12 @@
     return info.user;
   }
 
+  function isSuperAdmin(user) {
+    var u = user || state.user;
+    var email = (u && u.email ? String(u.email) : '').trim().toLowerCase();
+    return Boolean(email && SUPER_ADMIN_EMAILS.indexOf(email) !== -1);
+  }
+
   async function signInEmail(email, password) {
     await requireReady();
     try {
@@ -144,26 +152,27 @@
     }
   }
 
-  async function signUpEmail(name, email, password) {
+  async function signUpEmail(name, email, password, extra) {
     await requireReady();
     try {
       var cred = await state.mods.auth.createUserWithEmailAndPassword(state.auth, email, password);
       if (name && cred.user) {
         await state.mods.auth.updateProfile(cred.user, { displayName: name });
       }
-      await saveUserProfile(cred.user);
+      var profileExtra = Object.assign({ createdAt: new Date().toISOString() }, extra || {});
+      await saveUserProfile(cred.user, profileExtra);
       return cred.user;
     } catch (err) {
       throw new Error(mapAuthError(err));
     }
   }
 
-  async function signInGoogle() {
+  async function signInGoogle(extra) {
     await requireReady();
     try {
       var provider = new state.mods.auth.GoogleAuthProvider();
       var cred = await state.mods.auth.signInWithPopup(state.auth, provider);
-      await saveUserProfile(cred.user);
+      await saveUserProfile(cred.user, extra || null);
       return cred.user;
     } catch (err) {
       throw new Error(mapAuthError(err));
@@ -181,6 +190,7 @@
 
   async function signOut() {
     await init();
+    try { sessionStorage.removeItem('inkgrade_session_gemini_key'); } catch (_) {}
     if (state.enabled && state.auth && state.mods) {
       await state.mods.auth.signOut(state.auth);
     }
@@ -221,19 +231,23 @@
     return state.mods.fs.doc(state.db, 'users', uid);
   }
 
-  async function saveUserProfile(user) {
+  async function saveUserProfile(user, extra) {
     if (!state.enabled || !state.db || !user) return;
     var fs = state.mods.fs;
-    await fs.setDoc(
-      userDocRef(user.uid),
-      {
-        uid: user.uid,
-        email: user.email || '',
-        displayName: user.displayName || '',
-        updatedAt: fs.serverTimestamp()
-      },
-      { merge: true }
-    );
+    var payload = {
+      uid: user.uid,
+      email: user.email || '',
+      displayName: user.displayName || '',
+      updatedAt: fs.serverTimestamp()
+    };
+    if (extra && typeof extra === 'object') {
+      Object.keys(extra).forEach(function (k) {
+        if (extra[k] !== undefined && extra[k] !== null && extra[k] !== '') {
+          payload[k] = extra[k];
+        }
+      });
+    }
+    await fs.setDoc(userDocRef(user.uid), payload, { merge: true });
   }
 
   async function getPreferences() {
@@ -252,7 +266,7 @@
     return true;
   }
 
-  async function ensureStarterWorkspace(defaultClasses, defaultStudents) {
+  async function ensureStarterWorkspace(defaultClasses, defaultStudents, defaultAssessments, defaultSubmissions) {
     await init();
     if (!state.enabled || !state.user) return false;
     var fs = state.mods.fs;
@@ -266,7 +280,8 @@
       return false;
     }
     var batch = fs.writeBatch(state.db);
-    (defaultClasses || []).forEach(function (cls, idx) {
+    var seedList = (defaultClasses && defaultClasses.length) ? [defaultClasses[0]] : [];
+    seedList.forEach(function (cls, idx) {
       var clsRef = fs.doc(state.db, 'users', state.user.uid, 'classes', cls.id);
       batch.set(clsRef, Object.assign({}, cls, { createdAt: Date.now() - idx * 1000 }));
       var stuList = (defaultStudents && defaultStudents[cls.id]) || [];
@@ -276,7 +291,24 @@
         batch.set(stuRef, { roll: s.roll || '', name: s.name || '', email: s.email || '' });
       });
     });
-    batch.set(userDocRef(state.user.uid), { seededStarter: true, currentClassId: (defaultClasses[0] && defaultClasses[0].id) || '7b' }, { merge: true });
+    (defaultAssessments || []).forEach(function (asmt, idx) {
+      var aId = asmt.id || ('demo_asm_' + idx);
+      var aRef = fs.doc(state.db, 'users', state.user.uid, 'assessments', aId);
+      batch.set(aRef, Object.assign({}, asmt, { id: aId, updatedAt: Date.now() - idx * 500 }));
+    });
+    (defaultSubmissions || []).forEach(function (sub, idx) {
+      var sId = sub.id || ('demo_sub_' + idx);
+      var sRef = fs.doc(state.db, 'users', state.user.uid, 'submissions', sId);
+      batch.set(sRef, Object.assign({}, sub, { id: sId, createdAt: Date.now() - idx * 500 }));
+    });
+    batch.set(
+      userDocRef(state.user.uid),
+      {
+        seededStarter: true,
+        currentClassId: (seedList[0] && seedList[0].id) || 'demo-7b'
+      },
+      { merge: true }
+    );
     await batch.commit();
     return true;
   }
@@ -376,6 +408,44 @@
     return true;
   }
 
+  async function compressImageToDataUrl(file, maxWidth, quality) {
+    if (!file) return '';
+    return new Promise(function (resolve) {
+      try {
+        var reader = new FileReader();
+        reader.onload = function () {
+          var img = new Image();
+          img.onload = function () {
+            try {
+              var w = img.naturalWidth || img.width;
+              var h = img.naturalHeight || img.height;
+              var cap = maxWidth || 1000;
+              if (w > cap) {
+                h = Math.round((h * cap) / w);
+                w = cap;
+              }
+              var canvas = document.createElement('canvas');
+              canvas.width = w;
+              canvas.height = h;
+              var ctx = canvas.getContext('2d');
+              ctx.drawImage(img, 0, 0, w, h);
+              var out = canvas.toDataURL('image/jpeg', quality || 0.72);
+              resolve(out.length < 450000 ? out : '');
+            } catch (_) {
+              resolve('');
+            }
+          };
+          img.onerror = function () { resolve(''); };
+          img.src = reader.result;
+        };
+        reader.onerror = function () { resolve(''); };
+        reader.readAsDataURL(file);
+      } catch (_) {
+        resolve('');
+      }
+    });
+  }
+
   async function saveSubmission(submission) {
     await init();
     if (!state.enabled || !state.user || !submission) return false;
@@ -389,13 +459,30 @@
       subject: submission.subject || '',
       overall_score: submission.overall_score || '',
       summary: submission.summary || '',
+      voice_script: submission.voice_script || '',
+      voice_script_hi: submission.voice_script_hi || '',
+      voice_script_mr: submission.voice_script_mr || '',
       image_url: submission.image_url || '',
+      preview_data_url: submission.preview_data_url || '',
+      portal: submission.portal || 'teacher',
+      childId: submission.childId || '',
+      childName: submission.childName || '',
+      childGrade: submission.childGrade || '',
+      question_paper_filename: submission.question_paper_filename || '',
       pages: submission.pages || [],
       annotations: submission.annotations || [],
       telemetry: submission.telemetry || null,
       createdAt: submission.createdAt || Date.now()
     }, { merge: true });
     return id;
+  }
+
+  async function loadSubmissionById(id) {
+    await init();
+    if (!state.enabled || !state.user || !id) return null;
+    var fs = state.mods.fs;
+    var snap = await fs.getDoc(fs.doc(state.db, 'users', state.user.uid, 'submissions', id));
+    return snap.exists() ? Object.assign({ id: snap.id }, snap.data()) : null;
   }
 
   async function loadSubmissions() {
@@ -416,6 +503,162 @@
     return true;
   }
 
+  /* ---------------- Parent Portal: Children & Monthly Quota ---------------- */
+  function currentMonthKey() {
+    var d = new Date();
+    var m = String(d.getUTCMonth() + 1).padStart(2, '0');
+    return d.getUTCFullYear() + '-' + m;
+  }
+
+  async function loadChildren() {
+    await init();
+    if (!state.enabled || !state.user) return null;
+    var fs = state.mods.fs;
+    var col = fs.collection(state.db, 'users', state.user.uid, 'children');
+    var q = fs.query(col, fs.orderBy('createdAt', 'asc'));
+    var snap = await fs.getDocs(q);
+    return snap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
+  }
+
+  async function saveChild(child) {
+    await init();
+    if (!state.enabled || !state.user || !child || !child.name) return null;
+    var fs = state.mods.fs;
+    var id = child.id || ('child_' + Date.now().toString(36));
+    var ref = fs.doc(state.db, 'users', state.user.uid, 'children', id);
+    await fs.setDoc(ref, {
+      id: id,
+      name: String(child.name).trim(),
+      grade: String(child.grade || '').trim(),
+      createdAt: child.createdAt || Date.now()
+    }, { merge: true });
+    return id;
+  }
+
+  async function deleteChild(childId) {
+    await init();
+    if (!state.enabled || !state.user || !childId) return false;
+    var fs = state.mods.fs;
+    await fs.deleteDoc(fs.doc(state.db, 'users', state.user.uid, 'children', childId));
+    return true;
+  }
+
+  async function getMonthlyUsage() {
+    await init();
+    var month = currentMonthKey();
+    if (!state.enabled || !state.user) {
+      return { month: month, sheetsCount: 0, limit: PARENT_MONTHLY_LIMIT, remaining: PARENT_MONTHLY_LIMIT };
+    }
+    var fs = state.mods.fs;
+    var snap = await fs.getDoc(fs.doc(state.db, 'users', state.user.uid, 'usage', month));
+    var count = snap.exists() ? Number((snap.data() || {}).sheetsCount || 0) : 0;
+    return {
+      month: month,
+      sheetsCount: count,
+      limit: PARENT_MONTHLY_LIMIT,
+      remaining: Math.max(0, PARENT_MONTHLY_LIMIT - count)
+    };
+  }
+
+  async function incrementMonthlyUsage() {
+    await init();
+    if (!state.enabled || !state.user) return null;
+    var fs = state.mods.fs;
+    var month = currentMonthKey();
+    var ref = fs.doc(state.db, 'users', state.user.uid, 'usage', month);
+    var snap = await fs.getDoc(ref);
+    var curr = snap.exists() ? Number((snap.data() || {}).sheetsCount || 0) : 0;
+    if (curr >= PARENT_MONTHLY_LIMIT) {
+      throw new Error('Monthly limit of ' + PARENT_MONTHLY_LIMIT + ' sheets reached for this month.');
+    }
+    var next = curr + 1;
+    await fs.setDoc(ref, {
+      month: month,
+      sheetsCount: next,
+      limit: PARENT_MONTHLY_LIMIT,
+      updatedAt: new Date().toISOString()
+    }, { merge: true });
+    return {
+      month: month,
+      sheetsCount: next,
+      limit: PARENT_MONTHLY_LIMIT,
+      remaining: Math.max(0, PARENT_MONTHLY_LIMIT - next)
+    };
+  }
+
+  /* ---------------- School Rollout & Super Admin ---------------- */
+  async function saveSchoolInquiry(record) {
+    await init();
+    if (!state.enabled || !state.db || !record) return null;
+    var fs = state.mods.fs;
+    var id = record.id || ('inq_' + Date.now().toString(36));
+    await fs.setDoc(fs.doc(state.db, 'school_inquiries', id), Object.assign({ id: id }, record));
+    return id;
+  }
+
+  async function loadAdminAnalytics() {
+    await init();
+    if (!state.enabled || !state.user || !isSuperAdmin(state.user)) {
+      throw new Error('Super Admin access is restricted.');
+    }
+    var fs = state.mods.fs;
+    var inquiries = [];
+    try {
+      var inqSnap = await fs.getDocs(fs.collection(state.db, 'school_inquiries'));
+      inquiries = inqSnap.docs.map(function (d) { return Object.assign({ id: d.id }, d.data()); });
+      inquiries.sort(function (a, b) { return String(b.createdAt || '').localeCompare(String(a.createdAt || '')); });
+    } catch (_) {}
+
+    var usersSnap = await fs.getDocs(fs.collection(state.db, 'users'));
+    var users = [];
+    var totalSubmissions = 0;
+    var totalAssessments = 0;
+    for (var i = 0; i < usersSnap.docs.length; i++) {
+      var d = usersSnap.docs[i];
+      var data = d.data() || {};
+      var uid = d.id;
+      var subsCount = 0;
+      var classesCount = 0;
+      var assessmentsCount = 0;
+      try {
+        var subsSnap = await fs.getDocs(fs.collection(state.db, 'users', uid, 'submissions'));
+        subsCount = subsSnap.size;
+        var clsSnap = await fs.getDocs(fs.collection(state.db, 'users', uid, 'classes'));
+        classesCount = clsSnap.size;
+        var asmtSnap = await fs.getDocs(fs.collection(state.db, 'users', uid, 'assessments'));
+        assessmentsCount = asmtSnap.size;
+      } catch (_) {}
+      totalSubmissions += subsCount;
+      totalAssessments += assessmentsCount;
+      users.push({
+        uid: uid,
+        email: data.email || '',
+        name: data.displayName || '',
+        role: data.role || 'teacher',
+        schoolName: data.schoolName || '',
+        createdAt: data.createdAt || '',
+        submissionsCount: subsCount,
+        classesCount: classesCount,
+        assessmentsCount: assessmentsCount
+      });
+    }
+    var activeGraders = users.filter(function (u) { return u.submissionsCount > 0; }).length;
+    var parentsCount = users.filter(function (u) { return String(u.role).toLowerCase() === 'parent'; }).length;
+    return {
+      metrics: {
+        total_users: users.length,
+        teachers_count: users.length - parentsCount,
+        parents_count: parentsCount,
+        users_submitted_sheets: activeGraders,
+        total_submissions: totalSubmissions,
+        total_assessments: totalAssessments,
+        total_inquiries: inquiries.length
+      },
+      users: users,
+      inquiries: inquiries
+    };
+  }
+
   function initialsFor(user) {
     if (!user) return '?';
     var base = (user.displayName || user.email || 'U').trim();
@@ -424,8 +667,34 @@
     return base.slice(0, 2).toUpperCase();
   }
 
+  function syncRoleNavLinks(user) {
+    var appNav = document.querySelector('.app-header .nav');
+    if (appNav) {
+      if (!appNav.querySelector('a[href="parents.html"]')) {
+        var pLink = document.createElement('a');
+        pLink.href = 'parents.html';
+        pLink.textContent = 'Parents';
+        if (location.pathname.endsWith('parents.html')) pLink.setAttribute('aria-current', 'page');
+        appNav.appendChild(pLink);
+      }
+      var existingAdmin = appNav.querySelector('a[href="admin.html"]');
+      if (isSuperAdmin(user)) {
+        if (!existingAdmin) {
+          var aLink = document.createElement('a');
+          aLink.href = 'admin.html';
+          aLink.textContent = 'Super Admin';
+          if (location.pathname.endsWith('admin.html')) aLink.setAttribute('aria-current', 'page');
+          appNav.appendChild(aLink);
+        }
+      } else if (existingAdmin) {
+        existingAdmin.remove();
+      }
+    }
+  }
+
   function wireAvatarButtons() {
     init().then(function () {
+      syncRoleNavLinks(state.user);
       var btns = document.querySelectorAll('.avatar');
       btns.forEach(function (btn) {
         if (state.enabled && state.user) {
@@ -453,6 +722,7 @@
     init: init,
     isEnabled: function () { return state.enabled; },
     getUser: function () { return state.user; },
+    isSuperAdmin: isSuperAdmin,
     requireAuth: requireAuth,
     onAuthChanged: function (cb) {
       state.listeners.push(cb);
@@ -477,8 +747,17 @@
     loadAssessments: loadAssessments,
     saveAssessment: saveAssessment,
     deleteAssessment: deleteAssessment,
+    compressImageToDataUrl: compressImageToDataUrl,
     saveSubmission: saveSubmission,
+    loadSubmissionById: loadSubmissionById,
     loadSubmissions: loadSubmissions,
-    deleteSubmission: deleteSubmission
+    deleteSubmission: deleteSubmission,
+    loadChildren: loadChildren,
+    saveChild: saveChild,
+    deleteChild: deleteChild,
+    getMonthlyUsage: getMonthlyUsage,
+    incrementMonthlyUsage: incrementMonthlyUsage,
+    saveSchoolInquiry: saveSchoolInquiry,
+    loadAdminAnalytics: loadAdminAnalytics
   };
 })();

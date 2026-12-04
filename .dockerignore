@@ -7,6 +7,7 @@ venv
 .git
 .gitignore
 .env
+school_inquiries.jsonl
 uploads/*
 !uploads/.gitkeep
 design_preview*.html

@@ -1,14 +1,49 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Each signed-in teacher owns their own subcollections:
+    function isSuperAdmin() {
+      return request.auth != null
+        && request.auth.token.email != null
+        && request.auth.token.email in [
+          'info@arcsolution.com',
+          'anandchawla16@gmail.com'
+        ];
+    }
+
+    // Parent monthly quota tracking (max 50 sheets per month)
+    match /users/{userId}/usage/{monthId} {
+      allow read: if request.auth != null && (request.auth.uid == userId || isSuperAdmin());
+      allow create, update: if request.auth != null
+        && request.auth.uid == userId
+        && request.resource.data.sheetsCount is int
+        && request.resource.data.sheetsCount >= 0
+        && request.resource.data.sheetsCount <= 50;
+      allow delete: if isSuperAdmin();
+    }
+
+    // Each signed-in user owns their own subcollections:
     //   /users/{uid}
     //   /users/{uid}/classes/{classId}
     //   /users/{uid}/classes/{classId}/students/{rollOrId}
     //   /users/{uid}/assessments/{assessmentId}
     //   /users/{uid}/submissions/{submissionId}
+    //   /users/{uid}/children/{childId}
     match /users/{userId}/{document=**} {
-      allow read, write: if request.auth != null && request.auth.uid == userId;
+      allow read: if request.auth != null && (request.auth.uid == userId || isSuperAdmin());
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // Root user profile doc
+    match /users/{userId} {
+      allow read: if request.auth != null && (request.auth.uid == userId || isSuperAdmin());
+      allow write: if request.auth != null && request.auth.uid == userId;
+    }
+
+    // School rollout inquiries (anyone can submit; only super admins can read/manage)
+    match /school_inquiries/{inquiryId} {
+      allow create: if request.resource.data.schoolName is string
+        && request.resource.data.contactEmail is string;
+      allow read, update, delete: if isSuperAdmin();
     }
 
     // Deny everything else by default

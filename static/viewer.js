@@ -66,19 +66,15 @@ let serverHasApiKey = false;
 
 // Initialize
 document.addEventListener("DOMContentLoaded", async () => {
+  try {
+    apiKey = sessionStorage.getItem("inkgrade_session_gemini_key") || "";
+  } catch (_) {}
   updateApiKeyDisplay();
   applyFeedbackStyle(currentFeedbackStyle);
   checkServerConfig();
   if (window.InkGradeFirebase) {
     try {
-      const fbState = await window.InkGradeFirebase.init();
-      if (fbState && fbState.enabled && fbState.user) {
-        const prefs = await window.InkGradeFirebase.getPreferences();
-        if (prefs && prefs.geminiApiKey) {
-          apiKey = prefs.geminiApiKey;
-          updateApiKeyDisplay();
-        }
-      }
+      await window.InkGradeFirebase.init();
     } catch (err) {
       console.warn("Firebase viewer init skipped:", err);
     }
@@ -127,11 +123,116 @@ function updateApiKeyDisplay() {
 // Assignment Binder State & Management
 let assignmentsList = [];
 
-// Load Pre-generated Sample Sheets
+// Load Pre-generated Sample Sheets (or Single-Sheet / Submission / Demo Mode)
 async function loadSampleSheets() {
+  const urlParams = new URLSearchParams(window.location.search);
+  const singleMode = urlParams.get("single") === "1";
+  const submissionId = urlParams.get("submission");
+  const sampleParam = urlParams.get("sample");
+  const demoSingle = urlParams.get("demo") === "1";
+  const roleParam = urlParams.get("role");
+
+  const backLink = document.getElementById("nav-back-link");
+  if (backLink) {
+    if (roleParam === "parent") {
+      backLink.href = "parents.html";
+      backLink.textContent = "← Parent Portal";
+    } else if (submissionId) {
+      backLink.href = "results.html";
+      backLink.textContent = "← Results";
+    } else if (demoSingle || singleMode) {
+      backLink.href = "demo.html";
+      backLink.textContent = "← Back to Demo";
+    }
+  }
+  if ((submissionId || demoSingle) && activeSheetNameEl) {
+    activeSheetNameEl.textContent = "Loading worksheet…";
+  }
+
+  function applySingleSheetChrome() {
+    const switcher = document.querySelector(".sheet-switcher-wrap");
+    const binderBtn = document.getElementById("btn-toggle-binder");
+    const uploadBtn = document.getElementById("btn-header-upload");
+    if (switcher) switcher.style.display = "none";
+    if (binderBtn) binderBtn.style.display = "none";
+    if (uploadBtn) uploadBtn.style.display = "none";
+  }
+
   try {
+    // 1. Transient uploaded sheet passed directly from demo.html
+    if (demoSingle) {
+      const raw = sessionStorage.getItem("inkgrade_demo_single");
+      if (raw) {
+        try {
+          const singleData = JSON.parse(raw);
+          applySingleSheetChrome();
+          assignmentsList = [{
+            id: "single-demo-upload",
+            title: (singleData.student_name || "Marked Sheet") + " — " + (singleData.subject || "Worksheet"),
+            subject: singleData.subject || "Uploaded Worksheet",
+            description: singleData.overall_score || "Marked",
+            isCustom: true,
+            isSavedFirestore: true,
+            savedData: singleData
+          }];
+          renderBinderList();
+          selectAssignment(assignmentsList[0].id, assignmentsList[0].title);
+          return;
+        } catch (parseErr) {
+          console.warn("Could not parse single demo sheet:", parseErr);
+        }
+      }
+    }
+
+    // 2. Specific Firestore submission requested (from Parents or Mark Book)
+    if (submissionId && window.InkGradeFirebase) {
+      try {
+        await window.InkGradeFirebase.init();
+        let sub = null;
+        if (window.InkGradeFirebase.getUser()) {
+          sub = await window.InkGradeFirebase.loadSubmissionById(submissionId);
+        }
+        if (sub) {
+          applySingleSheetChrome();
+          assignmentsList = [{
+            id: sub.id,
+            title: sub.title || ((sub.student_name || "Student") + " — " + (sub.subject || "Worksheet")),
+            subject: sub.subject || "Saved Worksheet",
+            description: sub.overall_score || "Marked",
+            isCustom: true,
+            isSavedFirestore: true,
+            savedData: sub
+          }];
+          renderBinderList();
+          selectAssignment(sub.id, assignmentsList[0].title);
+          return;
+        }
+      } catch (subErr) {
+        console.warn("Could not load requested submission:", subErr);
+      }
+    }
+
     const res = await fetch("/api/samples");
     const samples = await res.json();
+
+    // 3. Single built-in sample requested from demo.html ("Mark a sample sheet")
+    if (singleMode && sampleParam) {
+      const sampleAlias = {
+        fractions: "user_math_photo.jpg",
+        decimals: "math_grade7_algebra.png",
+        linear: "roll37_class9"
+      };
+      const resolvedId = sampleAlias[sampleParam] || sampleParam;
+      const found = samples.find(s => s.id === resolvedId) || samples[0];
+      if (found) {
+        applySingleSheetChrome();
+        assignmentsList = [{ ...found, isCustom: false }];
+        renderBinderList();
+        selectAssignment(found.id, found.title);
+        return;
+      }
+    }
+
     let firebaseSubs = [];
     if (window.InkGradeFirebase && window.InkGradeFirebase.isEnabled() && window.InkGradeFirebase.getUser()) {
       try {
@@ -152,7 +253,14 @@ async function loadSampleSheets() {
     assignmentsList = [...firebaseSubs, ...samples.map(s => ({ ...s, isCustom: false }))];
     renderBinderList();
 
-    // Auto-load first sample on start!
+    // Auto-load requested sample (even without ?single=1) or first sample on start
+    if (sampleParam) {
+      const target = assignmentsList.find(a => a.id === sampleParam);
+      if (target) {
+        selectAssignment(target.id, target.title);
+        return;
+      }
+    }
     if (assignmentsList.length > 0) {
       const first = assignmentsList[0];
       selectAssignment(first.id, first.title);
@@ -665,6 +773,18 @@ function renderPageTabs(pages) {
   });
 }
 
+function setSheetImageWithFallback(primaryUrl, fallbackUrl) {
+  if (!sheetImageEl) return;
+  sheetImageEl.onerror = null;
+  if (fallbackUrl && fallbackUrl !== primaryUrl) {
+    sheetImageEl.onerror = () => {
+      sheetImageEl.onerror = null;
+      sheetImageEl.src = fallbackUrl;
+    };
+  }
+  sheetImageEl.src = primaryUrl || fallbackUrl || "";
+}
+
 function switchPage(pageIndex) {
   if (!currentWorksheetData || !currentWorksheetData.pages) return;
   const pages = currentWorksheetData.pages;
@@ -677,7 +797,7 @@ function switchPage(pageIndex) {
     btn.classList.toggle("active", idx === pageIndex);
   });
 
-  sheetImageEl.src = page.image_url;
+  setSheetImageWithFallback(page.image_url, page.preview_data_url || currentWorksheetData.preview_data_url);
   const pageAnns = page.annotations || [];
   renderQuestionCards(pageAnns);
   const triggerPageDraw = () => {
@@ -961,7 +1081,7 @@ function renderGradedWorksheet(data) {
 
   // Load Image and Overlay Markings for active page
   const pageAnns = pages[0].annotations || [];
-  sheetImageEl.src = pages[0].image_url;
+  setSheetImageWithFallback(pages[0].image_url, pages[0].preview_data_url || data.preview_data_url);
   const triggerDraw = () => {
     requestAnimationFrame(() => {
       drawAnnotations(pageAnns);
@@ -1911,11 +2031,31 @@ function setupEventListeners() {
     pendingUploadFile = null;
   });
 
-  btnSaveKeyEl.addEventListener("click", () => {
+  btnSaveKeyEl.addEventListener("click", async () => {
     apiKey = inputApiKeyEl.value.trim();
-    if (window.InkGradeFirebase && window.InkGradeFirebase.isEnabled() && window.InkGradeFirebase.getUser()) {
-      window.InkGradeFirebase.savePreferences({ geminiApiKey: apiKey }).catch(err => console.warn("Failed saving API key to Firestore:", err));
+    try {
+      if (apiKey) {
+        sessionStorage.setItem("inkgrade_session_gemini_key", apiKey);
+      } else {
+        sessionStorage.removeItem("inkgrade_session_gemini_key");
+      }
+    } catch (_) {}
+
+    // Attempt secure server-side save into gitignored .env when Super Admin or localhost
+    if (apiKey) {
+      try {
+        const doFetch = (window.InkGradeFirebase && window.InkGradeFirebase.authFetch) ? window.InkGradeFirebase.authFetch : fetch;
+        const saveRes = await doFetch("/api/settings/gemini-key", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ api_key: apiKey })
+        });
+        if (saveRes.ok) {
+          serverHasApiKey = true;
+        }
+      } catch (_) {}
     }
+
     updateApiKeyDisplay();
     apiModalEl.style.display = "none";
 
@@ -1931,9 +2071,7 @@ function setupEventListeners() {
 
   btnClearKeyEl.addEventListener("click", () => {
     apiKey = "";
-    if (window.InkGradeFirebase && window.InkGradeFirebase.isEnabled() && window.InkGradeFirebase.getUser()) {
-      window.InkGradeFirebase.savePreferences({ geminiApiKey: "" }).catch(() => {});
-    }
+    try { sessionStorage.removeItem("inkgrade_session_gemini_key"); } catch (_) {}
     updateApiKeyDisplay();
     apiModalEl.style.display = "none";
     pendingUploadFile = null;

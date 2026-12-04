@@ -8,14 +8,14 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="/viewer.css">
+  <link rel="stylesheet" href="/viewer.css?v=firebase3">
 </head>
 <body>
 
   <!-- Slim Single-Line Header -->
   <header class="navbar">
     <div class="nav-left">
-      <a href="classes.html" class="nav-btn">← Mark Book</a>
+      <a href="classes.html" class="nav-btn" id="nav-back-link">← Mark Book</a>
       <a href="index.html" class="brand-link" title="InkGrade Home">
         <img src="/assets/logo-mark.svg" alt="" class="brand-mark">
         <span class="brand-name">InkGrade</span>
@@ -44,6 +44,32 @@
       </button>
     </div>
   </header>
+  <script>
+    (function () {
+      var p = new URLSearchParams(window.location.search);
+      var back = document.getElementById('nav-back-link');
+      if (back) {
+        if (p.get('role') === 'parent') {
+          back.href = 'parents.html';
+          back.textContent = '← Parent Portal';
+        } else if (p.get('submission')) {
+          back.href = 'results.html';
+          back.textContent = '← Results';
+        } else if (p.get('demo') === '1' || p.get('single') === '1') {
+          back.href = 'demo.html';
+          back.textContent = '← Back to Demo';
+        }
+      }
+      if (p.get('single') === '1' || p.get('submission') || p.get('demo') === '1') {
+        var sw = document.querySelector('.sheet-switcher-wrap');
+        var bb = document.getElementById('btn-toggle-binder');
+        var ub = document.getElementById('btn-header-upload');
+        if (sw) sw.style.display = 'none';
+        if (bb) bb.style.display = 'none';
+        if (ub) ub.style.display = 'none';
+      }
+    })();
+  </script>
 
   <!-- Main Workspace: Margin-Gutter Spread + Right Tutor -->
   <main class="app-layout">
@@ -341,8 +367,8 @@
     </div>
   </div>
 
-  <script src="/assets/firebase-config.js?v=firebase2"></script>
-  <script src="/assets/firebase-client.js?v=firebase2"></script>
-  <script src="/viewer.js?v=firebase2"></script>
+  <script src="/assets/firebase-config.js?v=firebase3"></script>
+  <script src="/assets/firebase-client.js?v=firebase3"></script>
+  <script src="/viewer.js?v=firebase3"></script>
 </body>
 </html>

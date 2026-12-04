@@ -105,6 +105,29 @@ def _extract_bearer_token(request: Request) -> Optional[str]:
     return None
 
 
+SUPER_ADMIN_EMAILS = {
+    "info@arcsolution.com",
+    "anandchawla16@gmail.com",
+}
+
+
+def is_super_admin_email(email: Optional[str]) -> bool:
+    if not email:
+        return False
+    return email.strip().lower() in SUPER_ADMIN_EMAILS
+
+
+def get_firestore_client():
+    """Return an initialized Cloud Firestore client if Firebase Admin SDK is active."""
+    if not init_firebase_admin():
+        return None
+    try:
+        from firebase_admin import firestore
+        return firestore.client()
+    except Exception:
+        return None
+
+
 def verify_id_token_str(token: str) -> Dict[str, Any]:
     """Verify a Firebase ID token string using firebase_admin.auth."""
     if not init_firebase_admin():
@@ -116,12 +139,14 @@ def verify_id_token_str(token: str) -> Dict[str, Any]:
         from firebase_admin import auth
 
         decoded = auth.verify_id_token(token)
+        email = decoded.get("email")
         return {
             "uid": decoded.get("uid"),
-            "email": decoded.get("email"),
+            "email": email,
             "name": decoded.get("name"),
             "picture": decoded.get("picture"),
             "email_verified": bool(decoded.get("email_verified", False)),
+            "is_super_admin": is_super_admin_email(email),
         }
     except Exception as exc:
         raise HTTPException(
@@ -169,3 +194,15 @@ async def require_authenticated_user(
             detail="Missing Authorization: Bearer <firebase-id-token> header.",
         )
     return verify_id_token_str(token)
+
+
+async def require_super_admin(
+    user: Dict[str, Any] = Depends(require_authenticated_user),
+) -> Dict[str, Any]:
+    """Strict dependency allowing only authorized InkGrade Super Admin emails."""
+    if not is_super_admin_email(user.get("email")):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Super Admin access is restricted to authorized administrators only.",
+        )
+    return user

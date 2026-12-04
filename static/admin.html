@@ -1,0 +1,128 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkGrade — Super Admin Console</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css?v=firebase3">
+</head>
+<body data-page="admin">
+<header class="app-header">
+  <div class="wrap">
+    <a href="classes.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
+    <nav class="nav" aria-label="App">
+      <a href="classes.html">Classes</a>
+      <a href="assessment.html">Assessments</a>
+      <a href="reports.html">Reports</a>
+      <a href="parents.html">Parents</a>
+      <a href="admin.html" aria-current="page">Super Admin</a>
+    </nav>
+    <button type="button" class="avatar" aria-label="Account" title="Sign in">?</button>
+  </div>
+</header>
+
+<main class="page">
+  <div class="wrap stack gap-28">
+    <div id="adminDenied" class="card card-pad stack gap-14" hidden>
+      <span class="label red">Restricted Access · 403</span>
+      <h1 class="h1">Super Admin Console</h1>
+      <p class="small muted" style="line-height:1.65">This console is strictly restricted to authorized InkGrade administrators (<b>info@arcsolution.com</b> and <b>anandchawla16@gmail.com</b>).</p>
+      <p id="adminDeniedUser" class="tiny muted"></p>
+      <div class="row gap-12">
+        <a href="login.html" class="btn btn-navy">Sign in with an Admin Account</a>
+        <a href="classes.html" class="btn">Back to Mark Book</a>
+      </div>
+    </div>
+
+    <div id="adminContent" class="stack gap-28" hidden>
+      <div class="row between end gap-16">
+        <div class="stack gap-6">
+          <span class="label red">Authorized Super Admin</span>
+          <h1 class="h1">Platform Analytics &amp; School Onboarding</h1>
+        </div>
+        <button type="button" id="refreshAdminBtn" class="btn">↻ Refresh Analytics</button>
+      </div>
+
+      <div id="adminSdkNotice" class="card card-pad small" style="border-left:4px solid var(--red);background:#FDF6F3" hidden>
+        <strong>Note on Bulk User Creation:</strong> Live Firestore analytics are shown below. To enable server-side <code>Bulk Teacher Creation</code> and full Firebase Auth enumeration, configure <code>FIREBASE_SERVICE_ACCOUNT_JSON</code> on the backend server.
+      </div>
+
+      <!-- KPI Strip -->
+      <div class="card kpis">
+        <div><div class="kpi-n" id="kpiTotalUsers">0</div><div class="tiny label muted">Total Signed-Up Users</div></div>
+        <div><div class="kpi-n" id="kpiUsersSubmitted">0</div><div class="tiny label muted">Users Submitted Sheets</div></div>
+        <div><div class="kpi-n" id="kpiTotalSubmissions">0</div><div class="tiny label muted">Total Sheets Assessed</div></div>
+        <div><div class="kpi-n" id="kpiInquiries">0</div><div class="tiny label muted">School Inquiries</div></div>
+      </div>
+
+      <div class="row gap-20 start">
+        <!-- Bulk Create Teacher Accounts -->
+        <section class="card stack" style="flex:1 1 460px">
+          <div class="card-head">
+            <h2 class="serif" style="font-size:26px">Bulk Create School Teacher Accounts</h2>
+            <span class="tiny muted">Admin Provisioning</span>
+          </div>
+          <form id="bulkTeacherForm" class="card-pad stack gap-14">
+            <div class="field">
+              <label for="bulkSchoolName">School Name *</label>
+              <input id="bulkSchoolName" class="input" required placeholder="e.g. St. Xavier High School">
+            </div>
+            <div class="field">
+              <label for="bulkTeacherLines">Teachers List (one per line: <code>Name, email@school.edu, optional_password</code>) *</label>
+              <textarea id="bulkTeacherLines" class="textarea" rows="5" required placeholder="Priya Sharma, priya@stxavier.edu&#10;Rohan Verma, rohan@stxavier.edu, Welcome@2026"></textarea>
+            </div>
+            <p id="bulkTeacherErr" class="small issue" hidden></p>
+            <button type="submit" id="bulkCreateBtn" class="btn btn-red">Create Teacher Accounts →</button>
+          </form>
+          <div id="bulkTeacherResult" class="card-pad stack gap-10" style="border-top:1px solid var(--rule)" hidden></div>
+        </section>
+
+        <!-- Role & Activity Breakdown -->
+        <section class="card stack" style="flex:1 1 320px">
+          <div class="card-head">
+            <h2 class="serif" style="font-size:26px">Role &amp; Usage Breakdown</h2>
+          </div>
+          <div class="card-pad stack gap-14" id="adminRoleBreakdown">
+            <div class="row between"><span class="small">Teacher Accounts</span><strong id="bdTeachers">0</strong></div>
+            <div class="row between"><span class="small">Parent Accounts</span><strong id="bdParents">0</strong></div>
+            <div class="row between"><span class="small">Assessments Created</span><strong id="bdAssessments">0</strong></div>
+            <div class="row between"><span class="small">Activation Rate (Users w/ Sheets)</span><strong id="bdActivation">0%</strong></div>
+          </div>
+        </section>
+      </div>
+
+      <!-- School Rollout Inquiries -->
+      <section class="card stack">
+        <div class="card-head">
+          <h2 class="serif" style="font-size:26px">School Rollout Inquiries</h2>
+          <span class="tiny muted">Saved &amp; emailed to info@arcsolution.com, anandchawla16@gmail.com</span>
+        </div>
+        <div class="table-wrap" id="adminInquiriesTable"></div>
+      </section>
+
+      <!-- All Signed-Up Accounts & Assessment Activity -->
+      <section class="card stack">
+        <div class="card-head">
+          <h2 class="serif" style="font-size:26px">Signed-Up Accounts &amp; Sheet Activity</h2>
+        </div>
+        <div class="table-wrap" id="adminUsersTable"></div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="height:20px;width:auto"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="parents.html">Parent Portal</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:info@arcsolution.com">Contact</a></span>
+  </div>
+</footer>
+<script src="assets/firebase-config.js?v=firebase3"></script>
+<script src="assets/firebase-client.js?v=firebase3"></script>
+<script src="assets/app.js?v=firebase3"></script>
+<script>InkGrade.initAdmin();</script>
+</body>
+</html>

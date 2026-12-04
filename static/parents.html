@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>InkGrade — Parent Portal</title>
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="assets/styles.css?v=firebase3">
+</head>
+<body data-page="parents">
+<header class="app-header">
+  <div class="wrap">
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt=""><span>InkGrade</span></a>
+    <nav class="nav" aria-label="App">
+      <a href="parents.html" aria-current="page">Parents</a>
+      <a href="classes.html">Classes</a>
+      <a href="assessment.html">Assessments</a>
+      <a href="reports.html">Reports</a>
+    </nav>
+    <button type="button" class="avatar" aria-label="Account" title="Sign in">?</button>
+  </div>
+</header>
+
+<main class="page">
+  <div class="wrap stack gap-28">
+    <div class="row between end gap-16">
+      <div class="stack gap-6">
+        <span class="label red">Parent Home Study Desk</span>
+        <h1 class="h1">Your children's <span class="italic red">worksheets.</span></h1>
+      </div>
+      <div class="card card-pad stack gap-8" style="min-width:260px">
+        <div class="row between center">
+          <span class="label muted">Monthly Allowance</span>
+          <strong id="parentQuotaText" class="small">0 / 50 sheets</strong>
+        </div>
+        <div class="quota-bar"><span id="parentQuotaBar" style="width:0%"></span></div>
+        <span id="parentQuotaSub" class="tiny muted">50 worksheets remaining this month</span>
+      </div>
+    </div>
+
+    <div class="row gap-28 start">
+      <!-- Left: Children + Upload Form -->
+      <section class="side stack gap-20" style="flex-basis:360px">
+        <div class="card card-pad stack gap-14">
+          <div class="row between center">
+            <h2 class="serif" style="font-size:26px">Your Children</h2>
+            <span id="childrenCountBadge" class="tiny muted">0 added</span>
+          </div>
+          <div id="childrenList" class="stack gap-8"></div>
+          <form id="addChildForm" class="stack gap-10" style="padding-top:8px;border-top:1px solid var(--rule)">
+            <span class="tiny label muted">Add a child</span>
+            <div class="row gap-8">
+              <input id="childNameInput" class="input" placeholder="Child's name (e.g. Aarav)" required style="flex:1 1 150px">
+              <input id="childGradeInput" class="input" placeholder="Grade (e.g. 6)" style="flex:1 1 110px">
+            </div>
+            <button type="submit" class="btn btn-navy">＋ Add Child</button>
+          </form>
+        </div>
+
+        <div class="card card-pad stack gap-14">
+          <h2 class="serif" style="font-size:26px">Grade a Worksheet</h2>
+          <form id="parentGradeForm" class="stack gap-12">
+            <div class="field">
+              <label for="parentChildSelect">Select Child *</label>
+              <select id="parentChildSelect" class="input" required>
+                <option value="">Add a child above first…</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="parentSubjectInput">Subject / Topic</label>
+              <input id="parentSubjectInput" class="input" placeholder="e.g. Fractions, Algebra, Science">
+            </div>
+            <div class="field">
+              <label>Answer Sheet Photo or PDF *</label>
+              <label class="drop small" for="parentAnsFile" id="parentAnsLabel">
+                <strong id="parentAnsName">Drop or choose answer sheet</strong>
+                <span class="tiny muted">JPG, PNG, WebP or PDF</span>
+                <input id="parentAnsFile" type="file" accept="image/*,.pdf" class="sr-only">
+              </label>
+            </div>
+            <div class="field">
+              <label>Question Paper / Rubric <span class="tiny muted">(Optional)</span></label>
+              <label class="drop small" for="parentQpFile" id="parentQpLabel" style="min-height:42px;padding:8px">
+                <span id="parentQpName">+ Attach question paper (PDF or Image)</span>
+                <input id="parentQpFile" type="file" accept="image/*,.pdf" class="sr-only">
+              </label>
+            </div>
+            <div id="parentLimitBanner" class="issue small" hidden>Monthly limit of 50 worksheets reached for this month.</div>
+            <p id="parentError" class="small issue" role="alert" hidden></p>
+            <button type="submit" id="parentGradeBtn" class="btn btn-red btn-lg">Mark Child's Sheet →</button>
+          </form>
+        </div>
+      </section>
+
+      <!-- Right: Latest Marked Result + Teacher Voice Tutor + Saved Sheets -->
+      <section class="grow stack gap-20">
+        <div id="parentResultEmpty" class="card card-pad stack gap-10">
+          <span class="label muted">Ready for feedback</span>
+          <h2 class="serif" style="font-size:30px">Every mistake circled + explained aloud.</h2>
+          <p class="small muted" style="line-height:1.65">Add your child on the left, upload their handwritten answer sheet (and optional question paper), and InkGrade will grade every step, summarize what needs practice, and launch the interactive Teacher Voice Tutor.</p>
+        </div>
+
+        <div id="parentResultCard" class="card stack gap-16" hidden>
+          <div class="card-head">
+            <div class="stack gap-4">
+              <span class="label red" id="pResChildLabel">Child Worksheet</span>
+              <h2 class="serif" style="font-size:28px" id="pResTitle">Worksheet Feedback</h2>
+            </div>
+            <span class="score" style="font-size:44px" id="pResScore"></span>
+          </div>
+          <div class="card-pad stack gap-16">
+            <div class="row gap-20 start">
+              <div style="flex:1 1 280px;border:1px solid var(--line);background:#fff;padding:8px">
+                <img id="pResImg" alt="Marked worksheet" style="width:100%;max-height:360px;object-fit:contain">
+              </div>
+              <div class="stack gap-12" style="flex:1 1 280px">
+                <div class="card-navy card-pad stack gap-8">
+                  <span class="label" style="color:#C9CEE0">Teacher Summary</span>
+                  <p id="pResSummary" class="small" style="line-height:1.6;color:#FFFDF7"></p>
+                </div>
+                <div class="stack gap-8">
+                  <div class="row between center">
+                    <span class="label muted">Teacher Voice Explanation</span>
+                    <select id="parentVoiceSelect" class="input" style="min-height:34px;width:auto;font-size:12px">
+                      <option value="en-male">English (Teacher)</option>
+                      <option value="en-female">English (Female)</option>
+                      <option value="hi-male">हिन्दी (Hindi)</option>
+                      <option value="mr-female">मराठी (Marathi)</option>
+                    </select>
+                  </div>
+                  <div class="row gap-10">
+                    <button type="button" id="parentSpeakBtn" class="btn btn-navy">🔊 Play Voice Feedback</button>
+                    <a id="parentSpatialBtn" href="viewer.html?single=1&role=parent" class="btn btn-red">Open Red-Pen Spatial Viewer →</a>
+                  </div>
+                  <p id="parentVoiceScript" class="tiny muted" style="line-height:1.55"></p>
+                </div>
+              </div>
+            </div>
+
+            <div class="stack gap-8" style="border-top:1px solid var(--rule);padding-top:14px">
+              <span class="label">Ask the AI Teacher about this worksheet</span>
+              <form id="parentAskForm" class="row gap-10">
+                <input id="parentAskInput" class="input" placeholder="e.g. Why was step 2 marked wrong? How can I explain this?" style="flex:1 1 240px">
+                <button type="submit" id="parentAskBtn" class="btn btn-navy">Ask Teacher →</button>
+              </form>
+              <div id="parentAskReply" class="card card-pad small" style="background:var(--paper);line-height:1.6" hidden></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="card stack">
+          <div class="card-head">
+            <h2 class="serif" style="font-size:26px">Graded Worksheets History</h2>
+            <select id="historyChildFilter" class="input" style="min-height:36px;width:auto;font-size:13px">
+              <option value="all">All children</option>
+            </select>
+          </div>
+          <div id="parentHistoryList" class="stack"></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<footer class="site-footer">
+  <div class="wrap">
+    <a href="index.html" class="logo"><img src="assets/logo-mark.svg" alt="" style="height:20px;width:auto"><span style="font-size:18px">InkGrade</span></a>
+    <span class="row gap-16"><a href="parents.html">Parent Portal</a><a href="privacy.html">Privacy</a><a href="terms.html">Terms</a><a href="viewer.html">Canvas Reviewer</a><a href="mailto:info@arcsolution.com">Contact</a></span>
+  </div>
+</footer>
+<script src="assets/firebase-config.js?v=firebase3"></script>
+<script src="assets/firebase-client.js?v=firebase3"></script>
+<script src="assets/app.js?v=firebase3"></script>
+<script>InkGrade.initParents();</script>
+</body>
+</html>

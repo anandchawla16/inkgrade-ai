@@ -7,18 +7,18 @@
 <link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
 <link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif:ital@0;1&family=IBM+Plex+Mono:wght@400;500;600&family=Caveat:wght@600;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="assets/styles.css">
+<link rel="stylesheet" href="assets/styles.css?v=firebase3">
 </head>
 <body data-page="login">
 <div class="auth">
   <aside class="auth-aside">
-    <a href="index.html" class="logo" style="color:#F3EFE4"><img src="assets/logo-mark-light.svg" alt="" style="width:24px;height:34px"><span>InkGrade</span></a>
+    <a href="index.html" class="logo" style="color:#F3EFE4"><img src="assets/logo-mark-light.svg" alt="" style="height:34px;width:auto"><span>InkGrade</span></a>
     <div class="stack gap-16">
       <span class="hand" style="font-size:30px;color:#F2A497;transform:rotate(-2deg);align-self:flex-start">“Marked 32 sheets before lunch.”</span>
-      <span class="serif" style="font-size:44px;line-height:1.1">Less marking. More teaching.</span>
-      <span class="small" style="color:#C9CEE0;line-height:1.6">Your classes, students and reports stay private to your account and school.</span>
+      <span class="serif" style="font-size:44px;line-height:1.1">Less marking. More clarity.</span>
+      <span class="small" style="color:#C9CEE0;line-height:1.6">Teachers get private classes and registers. Parents get child folders, 50 sheets/month, and interactive voice explanations.</span>
     </div>
-    <span class="tiny" style="color:#C9CEE0;line-height:1.6">FERPA &amp; GDPR compliant. Student records, rosters, and handwritten exam scans remain strictly encrypted in transit (TLS 1.3) and at rest (AES-256), accessible solely to verified school educators.</span>
+    <span class="tiny" style="color:#C9CEE0;line-height:1.6">FERPA &amp; GDPR compliant. Student records, rosters, and handwritten exam scans remain strictly encrypted in transit (TLS 1.3) and at rest (AES-256).</span>
   </aside>
 
   <main class="auth-main">
@@ -26,6 +26,20 @@
       <div class="tabs" role="tablist" aria-label="Account">
         <button type="button" class="tab" role="tab" id="tabIn" aria-selected="true">Sign in</button>
         <button type="button" class="tab" role="tab" id="tabUp" aria-selected="false">Create account</button>
+      </div>
+
+      <div id="roleWrap" class="stack gap-8" hidden>
+        <span class="tiny label muted">I am signing up as a</span>
+        <div class="role-toggle">
+          <button type="button" class="role-opt" id="roleTeacherBtn" data-role="teacher" aria-pressed="true">
+            <strong style="font-size:14px">Teacher</strong>
+            <span class="tiny muted">Classes &amp; registers</span>
+          </button>
+          <button type="button" class="role-opt" id="roleParentBtn" data-role="parent" aria-pressed="false">
+            <strong style="font-size:14px">Parent</strong>
+            <span class="tiny muted">50 worksheets / mo</span>
+          </button>
+        </div>
       </div>
 
       <button type="button" class="btn btn-google" id="googleBtn">
@@ -38,10 +52,10 @@
       <form id="authForm" class="stack gap-14" novalidate>
         <div class="field" id="nameField" hidden>
           <label for="nm">Your name</label>
-          <input id="nm" class="input" type="text" autocomplete="name">
+          <input id="nm" class="input" type="text" autocomplete="name" placeholder="Full name">
         </div>
         <div class="field">
-          <label for="em">School email</label>
+          <label for="em" id="emLabel">Email</label>
           <input id="em" class="input" type="email" autocomplete="email" placeholder="you@school.edu" required>
         </div>
         <div class="field">
@@ -56,8 +70,8 @@
     </div>
   </main>
 </div>
-<script src="assets/firebase-config.js?v=firebase2"></script>
-<script src="assets/firebase-client.js?v=firebase2"></script>
-<script src="assets/app.js?v=firebase2"></script>
+<script src="assets/firebase-config.js?v=firebase3"></script>
+<script src="assets/firebase-client.js?v=firebase3"></script>
+<script src="assets/app.js?v=firebase3"></script>
 </body>
 </html>

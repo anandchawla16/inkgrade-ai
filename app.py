@@ -2,6 +2,12 @@ import os
 import shutil
 import uuid
 import re
+import json
+import secrets
+import string
+import smtplib
+from datetime import datetime, timezone
+from email.message import EmailMessage
 import requests
 import urllib.parse
 import base64
@@ -40,6 +46,8 @@ TEST_SHEETS_DIR = os.path.join(BASE_DIR, "test_sheets")
 UPLOADS_DIR = os.path.join(BASE_DIR, "uploads")
 STATIC_DIR = os.path.join(BASE_DIR, "static")
 AUDIO_DIR = os.path.join(STATIC_DIR, "audio")
+INQUIRIES_FILE = os.path.join(BASE_DIR, "school_inquiries.jsonl")
+PARENT_MONTHLY_LIMIT = 50
 
 os.makedirs(TEST_SHEETS_DIR, exist_ok=True)
 os.makedirs(UPLOADS_DIR, exist_ok=True)
@@ -78,6 +86,146 @@ class QuestionRequest(BaseModel):
     chat_history: Optional[List[dict]] = None
     api_key: Optional[str] = None
     language: Optional[str] = "en"
+
+
+class SchoolInquiryRequest(BaseModel):
+    school_name: str
+    contact_name: str
+    contact_email: str
+    phone: Optional[str] = ""
+    city: Optional[str] = ""
+    student_count: Optional[str] = ""
+    teacher_count: Optional[str] = ""
+    message: Optional[str] = ""
+
+
+class BulkTeacherItem(BaseModel):
+    name: str
+    email: str
+    password: Optional[str] = ""
+
+
+class BulkTeachersRequest(BaseModel):
+    school_name: str
+    teachers: List[BulkTeacherItem]
+
+
+def _current_month_key() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m")
+
+
+def _get_parent_month_usage(uid: str) -> int:
+    db = firebase_auth.get_firestore_client()
+    if not db or not uid:
+        return 0
+    try:
+        doc = db.collection("users").document(uid).collection("usage").document(_current_month_key()).get()
+        if doc.exists:
+            return int((doc.to_dict() or {}).get("sheetsCount", 0))
+    except Exception as exc:
+        print(f"Notice: parent usage read skipped: {exc}", flush=True)
+    return 0
+
+
+def _increment_parent_month_usage(uid: str) -> Optional[int]:
+    db = firebase_auth.get_firestore_client()
+    if not db or not uid:
+        return None
+    try:
+        month_key = _current_month_key()
+        ref = db.collection("users").document(uid).collection("usage").document(month_key)
+        doc = ref.get()
+        curr = int((doc.to_dict() or {}).get("sheetsCount", 0)) if doc.exists else 0
+        nxt = curr + 1
+        ref.set(
+            {
+                "month": month_key,
+                "sheetsCount": nxt,
+                "limit": PARENT_MONTHLY_LIMIT,
+                "updatedAt": datetime.now(timezone.utc).isoformat(),
+            },
+            merge=True,
+        )
+        return nxt
+    except Exception as exc:
+        print(f"Notice: parent usage increment skipped: {exc}", flush=True)
+        return None
+
+
+def _inquiry_recipients() -> List[str]:
+    raw = os.environ.get("SCHOOL_INQUIRY_RECIPIENTS", "info@arcsolution.com,anandchawla16@gmail.com")
+    return [addr.strip() for addr in raw.split(",") if addr.strip()]
+
+
+def _send_inquiry_email(record: Dict[str, Any], recipients: List[str]) -> bool:
+    host = (os.environ.get("SMTP_HOST") or "").strip()
+    user = (os.environ.get("SMTP_USER") or "").strip()
+    password = (os.environ.get("SMTP_PASS") or "").strip()
+    if not (host and user and password and recipients):
+        return False
+
+    port = int(os.environ.get("SMTP_PORT", "587") or 587)
+    sender = (os.environ.get("SMTP_FROM") or user).strip()
+    msg = EmailMessage()
+    msg["Subject"] = f"[InkGrade School Rollout] {record.get('schoolName', 'School Inquiry')}"
+    msg["From"] = sender
+    msg["To"] = ", ".join(recipients)
+    if record.get("contactEmail"):
+        msg["Reply-To"] = record["contactEmail"]
+
+    body_lines = [
+        "New School Rollout Inquiry submitted on InkGrade AI:",
+        "",
+        f"Inquiry ID: {record.get('id')}",
+        f"School Name: {record.get('schoolName')}",
+        f"Contact Name: {record.get('contactName')}",
+        f"Contact Email: {record.get('contactEmail')}",
+        f"Phone / WhatsApp: {record.get('phone') or '-'}",
+        f"City / Board: {record.get('city') or '-'}",
+        f"Estimated Students: {record.get('studentCount') or '-'}",
+        f"Estimated Teachers: {record.get('teacherCount') or '-'}",
+        "",
+        "Notes / Requirements:",
+        record.get("message") or "(none)",
+        "",
+        f"Submitted At (UTC): {record.get('createdAt')}",
+    ]
+    msg.set_content("\n".join(body_lines))
+
+    try:
+        if port == 465:
+            with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+                server.login(user, password)
+                server.send_message(msg)
+        else:
+            with smtplib.SMTP(host, port, timeout=15) as server:
+                server.starttls()
+                server.login(user, password)
+                server.send_message(msg)
+        return True
+    except Exception as exc:
+        print(f"Notice: SMTP send failed: {exc}", flush=True)
+        return False
+
+
+def _list_inquiries_local() -> List[Dict[str, Any]]:
+    if not os.path.exists(INQUIRIES_FILE):
+        return []
+    rows = []
+    try:
+        with open(INQUIRIES_FILE, "r", encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    rows.append(json.loads(line))
+                except Exception:
+                    continue
+    except Exception:
+        return []
+    rows.sort(key=lambda r: r.get("createdAt", ""), reverse=True)
+    return rows
 
 @app.get("/api/config")
 def get_app_config():
@@ -218,6 +366,7 @@ async def grade_worksheet(
     question_paper_text: Optional[str] = Form(None),
     api_key: Optional[str] = Form(None),
     force_regrade: Optional[bool] = Form(False),
+    portal: Optional[str] = Form(None),
     user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
 ):
     """
@@ -235,12 +384,24 @@ async def grade_worksheet(
         api_key = None
     if not isinstance(question_paper_text, str):
         question_paper_text = None
+    if not isinstance(portal, str):
+        portal = None
     if not (hasattr(question_paper, "filename") and question_paper.filename):
         question_paper = None
     if not (hasattr(file, "filename") and file.filename):
         file = None
     if not (isinstance(files, (list, tuple)) or (hasattr(files, "filename") and files.filename)):
         files = None
+
+    # Enforce Parent 50 sheets/month limit on backend when Admin DB is available
+    is_parent_portal = (portal or "").strip().lower() == "parent"
+    if is_parent_portal and user and user.get("uid"):
+        used_count = _get_parent_month_usage(user["uid"])
+        if used_count >= PARENT_MONTHLY_LIMIT:
+            raise HTTPException(
+                status_code=429,
+                detail=f"Monthly parent limit of {PARENT_MONTHLY_LIMIT} worksheets reached for this month.",
+            )
 
     # 1. Handle Built-in Sample Sheets
     if sample_id:
@@ -253,7 +414,6 @@ async def grade_worksheet(
                 for p in result["pages"]:
                     all_anns.extend(p.get("annotations", []))
                 result["annotations"] = all_anns
-                return result
             else:
                 image_url = f"/test_sheets/{sample_id}"
                 result["image_url"] = image_url
@@ -266,7 +426,12 @@ async def grade_worksheet(
                     }
                 ]
                 result["total_pages"] = 1
-                return result
+            if is_parent_portal and user and user.get("uid"):
+                new_count = _increment_parent_month_usage(user["uid"])
+                if new_count is not None:
+                    result["quota_used"] = new_count
+                    result["quota_limit"] = PARENT_MONTHLY_LIMIT
+            return result
 
     # 2. Handle Optional Question Paper Upload
     saved_qp_path = None
@@ -356,18 +521,26 @@ async def grade_worksheet(
                 "annotations": page_anns
             })
 
-        # Calculate combined multi-page score
-        score_pct = int(round((total_correct / max(total_questions, 1)) * 100))
-        verdict = "EXCELLENT" if score_pct >= 80 else ("NEEDS REVISION" if score_pct < 60 else "GOOD EFFORT")
+        # Calculate combined multi-page score (preserve explicit non-graded statuses like API Key Needed)
+        if total_questions == 0 and page_data.get("overall_score"):
+            overall_score_str = page_data["overall_score"]
+        else:
+            score_pct = int(round((total_correct / max(total_questions, 1)) * 100))
+            overall_score_str = f"{total_correct} / {total_questions} ({score_pct}%)"
+            verdict = "EXCELLENT" if score_pct >= 80 else ("NEEDS REVISION" if score_pct < 60 else "GOOD EFFORT")
 
-        summary = f"Multi-page exam evaluated across {len(pages)} page{'s' if len(pages) > 1 else ''}. Overall Score: {total_correct}/{total_questions} ({score_pct}%). Status: {verdict}."
+        summary = (
+            f"Multi-page exam evaluated across {len(pages)} page{'s' if len(pages) > 1 else ''}. "
+            f"Overall Score: {overall_score_str}."
+        )
         if len(pages) == 1 and "summary" in page_data:
             summary = page_data["summary"]
 
         result = {
             "student_name": page_data.get("student_name", "Student"),
             "subject": page_data.get("subject", "math"),
-            "overall_score": f"{total_correct} / {total_questions} ({score_pct}%)",
+            "overall_score": overall_score_str,
+            "api_key_needed": (page_data.get("overall_score") == "API Key Needed"),
             "summary": summary,
             "voice_script": page_data.get("voice_script", ""),
             "voice_script_hi": page_data.get("voice_script_hi", ""),
@@ -389,6 +562,11 @@ async def grade_worksheet(
             "question_paper_filename": qp_filename or ("Marking Scheme" if question_paper_text else None),
             "question_paper_url": f"/uploads/{os.path.basename(saved_qp_path)}" if saved_qp_path else None
         }
+        if is_parent_portal and user and user.get("uid") and not result.get("api_key_needed"):
+            new_count = _increment_parent_month_usage(user["uid"])
+            if new_count is not None:
+                result["quota_used"] = new_count
+                result["quota_limit"] = PARENT_MONTHLY_LIMIT
         return result
 
     except Exception as e:
@@ -773,6 +951,315 @@ async def generate_speech(req: TTSRequest):
         return {"audio_base64": b64_fallback, "mime_type": "audio/mp3", "source": "google_tts_fallback"}
 
     return {"use_browser_natural": True, "language": req.language}
+
+
+@app.post("/api/school-inquiry")
+async def submit_school_inquiry(req: SchoolInquiryRequest):
+    """Save school rollout inquiry locally & in Firestore, and email admins if SMTP is configured."""
+    school_name = (req.school_name or "").strip()
+    contact_name = (req.contact_name or "").strip()
+    contact_email = (req.contact_email or "").strip()
+    if not school_name or not contact_name or not contact_email:
+        raise HTTPException(status_code=400, detail="School name, contact name, and email are required.")
+
+    inquiry_id = f"inq_{uuid.uuid4().hex[:12]}"
+    created_at = datetime.now(timezone.utc).isoformat()
+    recipients = _inquiry_recipients()
+    record = {
+        "id": inquiry_id,
+        "schoolName": school_name,
+        "contactName": contact_name,
+        "contactEmail": contact_email,
+        "phone": (req.phone or "").strip(),
+        "city": (req.city or "").strip(),
+        "studentCount": (req.student_count or "").strip(),
+        "teacherCount": (req.teacher_count or "").strip(),
+        "message": (req.message or "").strip(),
+        "recipients": recipients,
+        "createdAt": created_at,
+        "status": "new",
+    }
+
+    email_sent = _send_inquiry_email(record, recipients)
+    record["emailSent"] = email_sent
+
+    try:
+        with open(INQUIRIES_FILE, "a", encoding="utf-8") as fh:
+            fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+    except Exception as exc:
+        print(f"Notice: could not append inquiry locally: {exc}", flush=True)
+
+    db = firebase_auth.get_firestore_client()
+    if db:
+        try:
+            db.collection("school_inquiries").document(inquiry_id).set(record)
+        except Exception as exc:
+            print(f"Notice: could not save inquiry via Admin Firestore: {exc}", flush=True)
+
+    subject = urllib.parse.quote(f"InkGrade School Rollout Inquiry - {school_name}")
+    body = urllib.parse.quote(
+        f"School Name: {school_name}\n"
+        f"Contact Name: {contact_name}\n"
+        f"Contact Email: {contact_email}\n"
+        f"Phone / WhatsApp: {record['phone'] or '-'}\n"
+        f"City / Board: {record['city'] or '-'}\n"
+        f"Estimated Students: {record['studentCount'] or '-'}\n"
+        f"Estimated Teachers: {record['teacherCount'] or '-'}\n\n"
+        f"Requirements:\n{record['message'] or '-'}\n"
+    )
+    mailto_url = f"mailto:{','.join(recipients)}?subject={subject}&body={body}"
+
+    return {
+        "status": "saved",
+        "id": inquiry_id,
+        "email_sent": email_sent,
+        "recipients": recipients,
+        "mailto_url": mailto_url,
+    }
+
+
+@app.get("/api/admin/overview")
+async def admin_overview(user: Dict[str, Any] = Depends(firebase_auth.require_super_admin)):
+    """Super Admin analytics endpoint restricted to info@arcsolution.com and anandchawla16@gmail.com."""
+    status_info = firebase_auth.get_admin_status()
+    local_inquiries = _list_inquiries_local()
+    if not status_info.get("admin_sdk_active"):
+        return {
+            "admin_sdk_configured": False,
+            "super_admin_email": user.get("email"),
+            "local_inquiries": local_inquiries,
+        }
+
+    from firebase_admin import auth as admin_auth
+
+    db = firebase_auth.get_firestore_client()
+    users_map: Dict[str, Dict[str, Any]] = {}
+
+    # 1. List Firebase Auth users
+    try:
+        page = admin_auth.list_users()
+        while page:
+            for u in page.users:
+                users_map[u.uid] = {
+                    "uid": u.uid,
+                    "email": u.email or "",
+                    "name": u.display_name or "",
+                    "role": "teacher",
+                    "schoolName": "",
+                    "createdAt": u.user_metadata.creation_timestamp if u.user_metadata else None,
+                    "submissionsCount": 0,
+                    "classesCount": 0,
+                    "assessmentsCount": 0,
+                }
+            page = page.get_next_page()
+    except Exception as exc:
+        print(f"Notice: admin list_users error: {exc}", flush=True)
+
+    total_submissions = 0
+    total_assessments = 0
+    inquiries = list(local_inquiries)
+
+    if db:
+        try:
+            for doc in db.collection("users").stream():
+                data = doc.to_dict() or {}
+                uid = doc.id
+                entry = users_map.setdefault(
+                    uid,
+                    {
+                        "uid": uid,
+                        "email": data.get("email", ""),
+                        "name": data.get("displayName", ""),
+                        "role": data.get("role", "teacher"),
+                        "schoolName": data.get("schoolName", ""),
+                        "createdAt": data.get("createdAt"),
+                        "submissionsCount": 0,
+                        "classesCount": 0,
+                        "assessmentsCount": 0,
+                    },
+                )
+                entry["role"] = data.get("role") or entry["role"]
+                entry["schoolName"] = data.get("schoolName") or entry["schoolName"]
+                if not entry["name"] and data.get("displayName"):
+                    entry["name"] = data.get("displayName")
+
+                subs = list(db.collection("users").document(uid).collection("submissions").stream())
+                cls_docs = list(db.collection("users").document(uid).collection("classes").stream())
+                asmt_docs = list(db.collection("users").document(uid).collection("assessments").stream())
+                entry["submissionsCount"] = len(subs)
+                entry["classesCount"] = len(cls_docs)
+                entry["assessmentsCount"] = len(asmt_docs)
+                total_submissions += len(subs)
+                total_assessments += len(asmt_docs)
+
+            fs_inq = [d.to_dict() for d in db.collection("school_inquiries").stream()]
+            by_id = {r.get("id"): r for r in inquiries if r.get("id")}
+            for item in fs_inq:
+                if item and item.get("id"):
+                    by_id[item["id"]] = item
+            inquiries = sorted(by_id.values(), key=lambda r: r.get("createdAt", ""), reverse=True)
+        except Exception as exc:
+            print(f"Notice: admin firestore aggregate error: {exc}", flush=True)
+
+    user_rows = list(users_map.values())
+    active_graders = sum(1 for u in user_rows if u.get("submissionsCount", 0) > 0)
+    parents_count = sum(1 for u in user_rows if (u.get("role") or "").lower() == "parent")
+    teachers_count = len(user_rows) - parents_count
+
+    return {
+        "admin_sdk_configured": True,
+        "super_admin_email": user.get("email"),
+        "metrics": {
+            "total_users": len(user_rows),
+            "teachers_count": teachers_count,
+            "parents_count": parents_count,
+            "users_submitted_sheets": active_graders,
+            "total_submissions": total_submissions,
+            "total_assessments": total_assessments,
+            "total_inquiries": len(inquiries),
+        },
+        "users": user_rows,
+        "inquiries": inquiries,
+    }
+
+
+def _generate_temp_password(length: int = 12) -> str:
+    alphabet = string.ascii_letters + string.digits + "!@#$"
+    return "".join(secrets.choice(alphabet) for _ in range(length))
+
+
+@app.post("/api/admin/bulk-teachers")
+async def admin_bulk_create_teachers(
+    req: BulkTeachersRequest,
+    user: Dict[str, Any] = Depends(firebase_auth.require_super_admin),
+):
+    """Bulk-create teacher accounts for a school (Super Admin only, requires Admin SDK)."""
+    school_name = (req.school_name or "").strip()
+    if not school_name:
+        raise HTTPException(status_code=400, detail="School name is required.")
+    if not req.teachers:
+        raise HTTPException(status_code=400, detail="Provide at least one teacher row.")
+    if not firebase_auth.init_firebase_admin():
+        raise HTTPException(
+            status_code=503,
+            detail="FIREBASE_SERVICE_ACCOUNT_JSON is not configured on the server. Add Admin SDK credentials to enable server-side bulk teacher creation.",
+        )
+
+    from firebase_admin import auth as admin_auth
+
+    db = firebase_auth.get_firestore_client()
+    results = []
+    for item in req.teachers:
+        email = (item.email or "").strip().lower()
+        name = (item.name or "").strip()
+        if not email or "@" not in email:
+            results.append({"email": email, "name": name, "status": "error", "detail": "Invalid email"})
+            continue
+
+        temp_pw = (item.password or "").strip() or _generate_temp_password()
+        if len(temp_pw) < 6:
+            results.append({"email": email, "name": name, "status": "error", "detail": "Password must be >= 6 chars"})
+            continue
+
+        try:
+            created = admin_auth.create_user(
+                email=email,
+                password=temp_pw,
+                display_name=name or email.split("@")[0],
+            )
+            if db:
+                db.collection("users").document(created.uid).set(
+                    {
+                        "uid": created.uid,
+                        "email": email,
+                        "displayName": name or email.split("@")[0],
+                        "role": "teacher",
+                        "schoolName": school_name,
+                        "createdByAdmin": user.get("email"),
+                        "createdAt": datetime.now(timezone.utc).isoformat(),
+                    },
+                    merge=True,
+                )
+            results.append(
+                {
+                    "uid": created.uid,
+                    "email": email,
+                    "name": name,
+                    "schoolName": school_name,
+                    "tempPassword": temp_pw,
+                    "status": "created",
+                }
+            )
+        except Exception as exc:
+            results.append({"email": email, "name": name, "status": "error", "detail": str(exc)})
+
+    created_count = sum(1 for r in results if r["status"] == "created")
+    return {
+        "schoolName": school_name,
+        "createdCount": created_count,
+        "totalRequested": len(req.teachers),
+        "results": results,
+    }
+
+
+class GeminiKeyRequest(BaseModel):
+    api_key: str
+
+
+def _upsert_env_var(env_path: str, key: str, value: str) -> None:
+    lines: List[str] = []
+    found = False
+    if os.path.exists(env_path):
+        with open(env_path, "r", encoding="utf-8") as fh:
+            for raw in fh:
+                stripped = raw.strip()
+                if stripped.startswith(f"{key}="):
+                    lines.append(f"{key}={value}\n")
+                    found = True
+                else:
+                    lines.append(raw if raw.endswith("\n") else raw + "\n")
+    if not found:
+        lines.append(f"{key}={value}\n")
+    with open(env_path, "w", encoding="utf-8") as fh:
+        fh.writelines(lines)
+    try:
+        os.chmod(env_path, 0o600)
+    except Exception:
+        pass
+
+
+@app.post("/api/settings/gemini-key")
+async def save_server_gemini_key(
+    req: GeminiKeyRequest,
+    request: Request,
+    user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
+):
+    """
+    Securely saves GEMINI_API_KEY in server process + gitignored .env (never in Firestore or browser).
+    Restricted to authenticated Super Admins or local loopback dev setup.
+    """
+    client_host = (request.client.host if request.client else "") or ""
+    is_loopback = client_host in ("127.0.0.1", "::1", "localhost")
+    is_admin = bool(user and firebase_auth.is_super_admin_email(user.get("email")))
+    if not (is_admin or is_loopback):
+        raise HTTPException(
+            status_code=403,
+            detail="Only authorized Super Admins (or local server setup) can update the server Gemini API key.",
+        )
+
+    cleaned = (req.api_key or "").strip()
+    if not cleaned or len(cleaned) < 20:
+        raise HTTPException(status_code=400, detail="Enter a valid Gemini API key.")
+
+    os.environ["GEMINI_API_KEY"] = cleaned
+    env_file = os.path.join(BASE_DIR, ".env")
+    _upsert_env_var(env_file, "GEMINI_API_KEY", cleaned)
+    return {
+        "saved": True,
+        "has_server_key": True,
+        "storage": "server_env_gitignored",
+    }
+
 
 # Serve static files for the frontend (at root /)
 app.mount("/", StaticFiles(directory=STATIC_DIR, html=True), name="static")
