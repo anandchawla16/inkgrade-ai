@@ -701,7 +701,7 @@ async function gradeUploadedFiles(fileList, addToList = true) {
   if (apiKey) formData.append("api_key", apiKey);
 
   const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 35000);
+  const timeoutId = setTimeout(() => controller.abort(), 150000);
 
   const doFetch = window.InkGradeFirebase ? window.InkGradeFirebase.authFetch : fetch;
   try {
@@ -815,6 +815,38 @@ function switchPage(pageIndex) {
   }
 }
 
+function formatViewerMark(val) {
+  const n = Math.round((Number(val) || 0) * 100) / 100;
+  return Number.isInteger(n) ? String(n) : String(n).replace(/(\.\d*?[1-9])0+$/, "$1");
+}
+
+function renderFinalTotalBanner(data) {
+  const banner = document.getElementById("final-total-banner");
+  const scoreEl = document.getElementById("ftb-score");
+  const chipsEl = document.getElementById("ftb-chips");
+  if (!banner || !scoreEl || !chipsEl) return;
+
+  const qScores = Array.isArray(data && data.question_scores) ? data.question_scores : [];
+  if (!qScores.length && !(data && data.overall_score)) {
+    banner.style.display = "none";
+    return;
+  }
+  banner.style.display = "block";
+  scoreEl.textContent = (data && data.overall_score) ? data.overall_score : "—";
+
+  if (qScores.length) {
+    chipsEl.innerHTML = qScores.map(q => {
+      const got = Number(q.marks_awarded || 0);
+      const max = Number(q.max_marks || 0);
+      const isLow = max > 0 && (got / max) < 0.5;
+      const tip = q.topic ? ` title="${escapeHtml(q.topic)}"` : "";
+      return `<span class="ftb-chip${isLow ? " low" : ""}"${tip}>Q${q.question_number}: ${formatViewerMark(got)}/${formatViewerMark(max)}</span>`;
+    }).join("");
+  } else {
+    chipsEl.innerHTML = "";
+  }
+}
+
 // Question Breakdown Panel (SmartLearners simplicity)
 function renderQuestionCards(annotations) {
   const listEl = document.getElementById("question-cards-list");
@@ -828,14 +860,19 @@ function renderQuestionCards(annotations) {
 
   annotations.forEach((ann, idx) => {
     const isCorrect = ann.status === "correct";
+    const mMax = (ann.max_marks != null && Number(ann.max_marks) > 0) ? Number(ann.max_marks) : 1;
+    const mGot = ann.marks_awarded != null ? Number(ann.marks_awarded) : (isCorrect ? mMax : 0);
+    const isPassing = mMax > 0 ? (mGot * 2 >= mMax) : isCorrect;
+    const isPartial = mGot > 0 && mGot < mMax;
+
     const card = document.createElement("div");
-    card.className = `question-card ${isCorrect ? "correct-card" : "incorrect-card"}`;
+    card.className = `question-card ${isPassing ? "correct-card" : "incorrect-card"}`;
     card.id = `q-card-${idx}`;
 
     const qNum = ann.question_number || (idx + 1);
-    const marks = isCorrect ? "1 / 1 Marks" : "0 / 1 Marks";
-    const statusText = isCorrect ? "✓ Correct" : "Needs Revision";
-    const pillClass = isCorrect ? "correct-pill" : "revision-pill";
+    const marks = `${formatViewerMark(mGot)} / ${formatViewerMark(mMax)} Marks`;
+    const statusText = (mGot >= mMax) ? "✓ Full Marks" : (isPartial ? "◑ Partial" : "Needs Revision");
+    const pillClass = isPassing ? "correct-pill" : "revision-pill";
 
     card.innerHTML = `
       <div class="q-header">
@@ -1019,11 +1056,13 @@ function renderGradedWorksheet(data) {
     stampContainer.style.display = "block";
     if (stampScore) stampScore.textContent = data.overall_score;
     const hasIncorrect = (data.annotations || []).some(a => a.status === "incorrect");
+    const scorePctMatch = String(data.overall_score || "").match(/\((\d+)%\)/);
+    const pctNum = data.percentage != null ? Number(data.percentage) : (scorePctMatch ? Number(scorePctMatch[1]) : (hasIncorrect ? 70 : 100));
     if (stampVerdict) {
-      if (!hasIncorrect) {
+      if (!hasIncorrect && pctNum >= 95) {
         stampVerdict.textContent = "100% PERFECT";
         if (rubberStamp) rubberStamp.className = "rubber-stamp stamp-perfect";
-      } else if (data.overall_score.includes("1 /") || data.overall_score.includes("2 /")) {
+      } else if (pctNum < 50) {
         stampVerdict.textContent = "NEEDS REVISION";
         if (rubberStamp) rubberStamp.className = "rubber-stamp stamp-revision";
       } else {
@@ -1073,7 +1112,8 @@ function renderGradedWorksheet(data) {
   data.pages = pages;
   renderPageTabs(pages);
 
-  // Populate Question-wise Breakdown Cards (SmartLearners style)
+  // Populate Question-wise Breakdown & Final Total Banner
+  renderFinalTotalBanner(data);
   renderQuestionCards(data.annotations || []);
 
   // Initialize Paper-Aware Teacher Chatbot

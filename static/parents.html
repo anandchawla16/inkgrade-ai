@@ -81,9 +81,16 @@
             <div class="field">
               <label>Question Paper / Rubric <span class="tiny muted">(Optional)</span></label>
               <label class="drop small" for="parentQpFile" id="parentQpLabel" style="min-height:42px;padding:8px">
-                <span id="parentQpName">+ Attach question paper (PDF or Image)</span>
-                <input id="parentQpFile" type="file" accept="image/*,.pdf" class="sr-only">
+                <span id="parentQpName">+ Attach question paper (.pdf, .docx, image)</span>
+                <input id="parentQpFile" type="file" accept="image/*,.pdf,.docx" class="sr-only">
               </label>
+            </div>
+            <div id="parentProgressBox" class="progress-card light stack gap-6" hidden>
+              <div class="row between center">
+                <span id="parentProgText" class="tiny" style="font-weight:600">Scanning pages &amp; grading…</span>
+                <span id="parentProgPct" class="tiny" style="font-weight:700;color:var(--red)">15%</span>
+              </div>
+              <div class="progress-track"><div id="parentProgFill" class="progress-fill" style="width:15%"></div></div>
             </div>
             <div id="parentLimitBanner" class="issue small" hidden>Monthly limit of 50 worksheets reached for this month.</div>
             <p id="parentError" class="small issue" role="alert" hidden></p>

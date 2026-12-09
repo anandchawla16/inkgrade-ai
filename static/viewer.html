@@ -92,7 +92,7 @@
             <span class="tag-pill">Multi-Page</span>
           </div>
           <div class="upload-zone" id="drop-zone">
-            <input type="file" id="file-input" accept="image/*" multiple style="display: none;">
+            <input type="file" id="file-input" accept="image/*,.pdf,application/pdf" multiple style="display: none;">
             <input type="file" id="camera-input" accept="image/*" capture="environment" style="display: none;">
             <div class="upload-text"><strong>Drop worksheet(s)</strong> or click to browse</div>
             <div class="upload-hint">JPG, PNG, WebP (single or multi-page)</div>
@@ -312,6 +312,13 @@
 
       <!-- Tab 1: Question Breakdown -->
       <div class="tutor-tab-panel active" id="tab-panel-questions">
+        <div class="final-total-banner" id="final-total-banner" style="display: none;">
+          <div class="ftb-head">
+            <span class="ftb-label">FINAL TOTAL</span>
+            <span class="ftb-score" id="ftb-score">—</span>
+          </div>
+          <div class="ftb-chips" id="ftb-chips"></div>
+        </div>
         <div class="question-cards-list" id="question-cards-list">
           <p class="empty-cards-placeholder">Select a sheet to see question-by-question marks and audio feedback.</p>
         </div>

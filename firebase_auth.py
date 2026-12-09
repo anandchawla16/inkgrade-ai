@@ -79,6 +79,11 @@ def init_firebase_admin() -> bool:
             _firebase_app = firebase_admin.initialize_app(cred, options=options)
             return True
 
+        if os.environ.get("K_SERVICE") or os.environ.get("CLOUD_RUN_JOB"):
+            cred = credentials.ApplicationDefault()
+            _firebase_app = firebase_admin.initialize_app(cred, options=options)
+            return True
+
         _init_error = "No Firebase Admin service account configured."
         return False
     except Exception as exc:
@@ -124,6 +129,24 @@ def get_firestore_client():
     try:
         from firebase_admin import firestore
         return firestore.client()
+    except Exception:
+        return None
+
+
+def get_storage_bucket():
+    """Return Firebase / Cloud Storage bucket when Admin SDK is active (e.g. on Cloud Run)."""
+    if not init_firebase_admin():
+        return None
+    bucket_name = (os.environ.get("FIREBASE_STORAGE_BUCKET") or "").strip()
+    if not bucket_name:
+        proj = (os.environ.get("FIREBASE_PROJECT_ID") or "").strip()
+        if proj:
+            bucket_name = f"{proj}.firebasestorage.app"
+    if not bucket_name:
+        return None
+    try:
+        from firebase_admin import storage
+        return storage.bucket(bucket_name)
     except Exception:
         return None
 

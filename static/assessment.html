@@ -33,13 +33,14 @@
         </div>
 
         <div class="card">
-          <div class="card-head"><span style="font-weight:600">Questions &amp; topics</span><span class="tiny muted">Topics power the gap report</span></div>
+          <div class="card-head"><span style="font-weight:600">Questions &amp; topics</span><span class="tiny muted">Auto-filled from Question Paper or edited manually</span></div>
+          <div id="qpAutoBanner" class="qp-banner" hidden></div>
           <div class="q-row head"><span>Q</span><span>Marks</span><span>Topic</span><span></span></div>
           <div id="questions"></div>
           <div class="row gap-12 center" style="padding:12px 18px">
             <button type="button" id="addQ" class="btn">＋ Add question</button>
             <button type="button" id="clearTopicsBtn" class="btn btn-link small">Clear topics (auto-detect)</button>
-            <span class="small muted">or leave blank — Gemini detects topics from uploaded sheets →</span>
+            <span class="small muted">or attach a Question Paper (.pdf / .docx) on the right →</span>
           </div>
         </div>
         <div class="card">
@@ -51,18 +52,38 @@
       <aside class="side stack gap-16" aria-label="Upload" style="flex-basis:360px">
         <div class="card card-pad stack gap-10">
           <span style="font-weight:600">Question paper / answer key <span class="muted" style="font-weight:400">(optional)</span></span>
-          <label class="drop small" for="key"><span id="keyName">Attach question paper / answer key (optional)</span><input id="key" type="file" accept=".pdf,image/*" class="sr-only"></label>
+          <label class="drop small" for="key"><span id="keyName">Attach question paper (.pdf, .docx, image)</span><input id="key" type="file" accept=".pdf,.docx,image/*" class="sr-only"></label>
+          <label class="drop small" for="answerKey" style="min-height:40px;padding:8px 10px"><span id="answerKeyName" class="tiny muted">+ Optional marking scheme / answer key (.pdf, .docx)</span><input id="answerKey" type="file" accept=".pdf,.docx,image/*" class="sr-only"></label>
+          <div id="pdfPasswordBox" class="stack gap-6" hidden style="padding-top:4px">
+            <span id="pdfPasswordMsg" class="tiny" style="color:var(--red);font-weight:600"></span>
+            <div class="row gap-6">
+              <input id="pdfPasswordInput" type="password" class="input" placeholder="PDF password (if protected)" style="min-height:34px;font-size:12px;flex:1">
+              <button type="button" id="retryQpParseBtn" class="btn btn-navy" style="min-height:34px;padding:0 10px;font-size:12px">Unlock &amp; scan</button>
+            </div>
+          </div>
         </div>
 
         <div class="card-navy card-pad stack gap-14">
           <span class="serif" style="font-size:30px;line-height:1.1">Students' sheets</span>
-          <label class="drop" for="sheets" id="sheetDrop" style="min-height:140px">
+          <label class="drop" for="sheets" id="sheetDrop" style="min-height:130px">
             <span style="font-weight:600;font-size:16px">Drop PDF, JPG or PNG</span>
-            <span class="tiny" style="color:#C9CEE0">One big scanned PDF or many photos — both fine</span>
-            <input id="sheets" type="file" multiple accept=".pdf,.jpg,.jpeg,.png" class="sr-only">
+            <span class="tiny" style="color:#C9CEE0">Upload 1 or 10+ booklets — scanned &amp; marked one by one</span>
+            <input id="sheets" type="file" multiple accept=".pdf,.jpg,.jpeg,.png,.webp" class="sr-only">
           </label>
           <div id="fileList" class="stack gap-6"></div>
-          <span class="tiny" style="color:#C9CEE0;line-height:1.6">Student names are read from each sheet. Any we can't read, you'll confirm on the next screen.</span>
+          <div id="gradingProgressCard" class="progress-card stack gap-8" hidden>
+            <div class="row between center">
+              <span id="progTitle" style="font-weight:600;font-size:13px;color:#FFF">Preparing sheets…</span>
+              <span id="progPct" style="font-weight:700;font-size:13px;color:#F8C5B8">0%</span>
+            </div>
+            <div class="progress-track"><div id="progFill" class="progress-fill" style="width:0%"></div></div>
+            <span id="progDetail" class="tiny" style="color:#D8DDEF">Queued papers will be scanned and graded sequentially.</span>
+            <div id="progLog" class="batch-log stack gap-2"></div>
+            <div id="progActions" class="row gap-8" hidden>
+              <a id="progOpenResults" class="btn btn-red" style="min-height:36px;font-size:13px;width:100%" href="#">Open Graded Results →</a>
+            </div>
+          </div>
+          <span class="tiny" style="color:#C9CEE0;line-height:1.6">Student names &amp; page annotations are read from each PDF/photo sequentially so multi-page booklets stay accurate.</span>
           <button type="button" id="markBtn" class="btn btn-red btn-lg">Mark pages →</button>
         </div>
       </aside>

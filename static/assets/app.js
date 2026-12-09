@@ -7,6 +7,17 @@
 
   var $ = function (sel, root) { return (root || document).querySelector(sel); };
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]; }); };
+  function fmtMark(v) {
+    var n = Math.round((Number(v) || 0) * 100) / 100;
+    return Math.abs(n - Math.round(n)) < 1e-6 ? String(Math.round(n)) : String(n).replace(/(\.\d*?[1-9])0+$/, '$1');
+  }
+  function cellEarned(val, qMax) {
+    var maxM = Number(qMax) > 0 ? Number(qMax) : 1;
+    if (val === 'v') return maxM;
+    if (val === 'x' || val === '?' || val === '' || val == null) return 0;
+    var num = parseFloat(val);
+    return isNaN(num) ? 0 : Math.max(0, Math.min(maxM, num));
+  }
 
   var DEFAULT_CLASSES = [
     { id: 'demo-7b', name: 'Sample Demo 7B', grade: 'Grade 7', subject: 'Math', isDemo: true, tests: 1, note: 'Sample demo class · explore or create your own' }
@@ -793,12 +804,28 @@
         renderQs();
       });
     }
+    function formatBytes(bytes) {
+      if (!bytes || bytes < 1024) return '1 page';
+      if (bytes < 1048576) return Math.round(bytes / 1024) + ' KB';
+      return (bytes / 1048576).toFixed(1) + ' MB';
+    }
     function renderFiles() {
       $('#fileList').innerHTML = files.length
-        ? files.map(function (f) { return '<span class="file-row"><span>' + esc(f.name) + '</span><span style="color:#C9CEE0">' + (f.pages || 1) + ((f.pages || 1) === 1 ? ' page' : ' pages') + '</span></span>'; }).join('')
-        : '<span class="tiny" style="color:#C9CEE0">No sheets dropped yet — upload student worksheets or click Mark to use class roster.</span>';
+        ? files.map(function (f, idx) {
+          var meta = f.fileObj ? formatBytes(f.fileObj.size) : ((f.pages || 1) + ((f.pages || 1) === 1 ? ' page' : ' pages'));
+          return '<span class="file-row"><span>' + (idx + 1) + '. ' + esc(f.name) + '</span>' +
+            '<span class="row gap-6 center" style="color:#C9CEE0">' + esc(meta) +
+            ' <button type="button" data-del-file="' + idx + '" style="background:none;border:0;color:#F8C5B8;cursor:pointer;font-size:12px;padding:0 2px" title="Remove file">✕</button></span></span>';
+        }).join('')
+        : '<span class="tiny" style="color:#C9CEE0">No sheets dropped yet — upload PDF booklets or images to scan &amp; mark sequentially.</span>';
       $('#markBtn').textContent = files.length ? ('Mark ' + files.length + ' uploaded sheet' + (files.length === 1 ? '' : 's') + ' →') : 'Create & mark assessment →';
     }
+    $('#fileList').addEventListener('click', function (e) {
+      var btn = e.target.closest('[data-del-file]');
+      if (!btn) return;
+      files.splice(+btn.dataset.delFile, 1);
+      renderFiles();
+    });
     $('#questions').addEventListener('input', function (e) {
       var el = e.target; if (!el.dataset.k) return;
       qs[+el.dataset.i][el.dataset.k] = el.dataset.k === 'marks' ? +el.value : el.value;
@@ -814,7 +841,101 @@
       });
       renderFiles();
     });
-    $('#key').addEventListener('change', function () { if (this.files[0]) $('#keyName').textContent = '✓ ' + this.files[0].name + ' — replace'; });
+
+    async function runParseQuestionPaper() {
+      var qpEl = $('#key');
+      var akEl = $('#answerKey');
+      var qpFile = qpEl && qpEl.files && qpEl.files[0];
+      var akFile = akEl && akEl.files && akEl.files[0];
+      var banner = $('#qpAutoBanner');
+      var pwdBox = $('#pdfPasswordBox');
+      var pwdMsg = $('#pdfPasswordMsg');
+      var pwdInput = $('#pdfPasswordInput');
+
+      if (!qpFile) return;
+      if (banner) {
+        banner.className = 'qp-banner';
+        banner.textContent = '⏳ Reading Question Paper (' + qpFile.name + ') & auto-populating questions and topics…';
+        banner.hidden = false;
+      }
+      try {
+        var fd = new FormData();
+        fd.append('question_paper', qpFile);
+        if (akFile) fd.append('answer_key', akFile);
+        if (pwdInput && pwdInput.value) fd.append('pdf_password', pwdInput.value);
+
+        var res = await fb.authFetch('/api/parse-question-paper', { method: 'POST', body: fd });
+        var data = await res.json().catch(function () { return {}; });
+        if (!res.ok) {
+          var detail = data.detail || ('Server returned HTTP ' + res.status);
+          if (res.status === 422 || /password/i.test(detail)) {
+            if (pwdBox) pwdBox.hidden = false;
+            if (pwdMsg) pwdMsg.textContent = detail;
+          }
+          if (banner) {
+            banner.className = 'qp-banner warn';
+            banner.textContent = '⚠ ' + detail;
+            banner.hidden = false;
+          }
+          return;
+        }
+        if (pwdBox) pwdBox.hidden = true;
+        if (data.api_key_needed) {
+          if (banner) {
+            banner.className = 'qp-banner warn';
+            banner.textContent = '⚠ Gemini API key required to auto-parse Question Paper text.';
+            banner.hidden = false;
+          }
+          return;
+        }
+        var titleInput = $('#at');
+        if (titleInput && data.title && (!titleInput.value.trim() || titleInput.value === 'Fractions Quiz')) {
+          titleInput.value = data.title;
+        }
+        if (Array.isArray(data.questions) && data.questions.length > 0) {
+          qs = data.questions.map(function (q) {
+            var tp = String(q.topic || '').trim();
+            if (tp && topics.indexOf(tp) === -1) topics.push(tp);
+            return { marks: Number(q.marks) > 0 ? Number(q.marks) : 1, topic: tp };
+          });
+          renderQs();
+        }
+        if (banner) {
+          banner.className = 'qp-banner';
+          banner.textContent = '✨ Auto-populated ' + qs.length + ' question' + (qs.length === 1 ? '' : 's') +
+            (data.total_marks ? (' (' + data.total_marks + ' total marks') : '') +
+            (data.subject ? (' · ' + data.subject + ')') : (data.total_marks ? ')' : '')) +
+            ' from ' + qpFile.name + '.';
+          banner.hidden = false;
+        }
+      } catch (err) {
+        if (banner) {
+          banner.className = 'qp-banner warn';
+          banner.textContent = '⚠ Could not auto-parse question paper: ' + (err.message || 'Network error');
+          banner.hidden = false;
+        }
+      }
+    }
+
+    if ($('#key')) {
+      $('#key').addEventListener('change', function () {
+        if (this.files[0]) {
+          $('#keyName').textContent = '✓ ' + this.files[0].name + ' — replace';
+          runParseQuestionPaper();
+        }
+      });
+    }
+    if ($('#answerKey')) {
+      $('#answerKey').addEventListener('change', function () {
+        if (this.files[0]) {
+          $('#answerKeyName').textContent = '✓ Key: ' + this.files[0].name;
+          if ($('#key') && $('#key').files && $('#key').files[0]) runParseQuestionPaper();
+        }
+      });
+    }
+    if ($('#retryQpParseBtn')) {
+      $('#retryQpParseBtn').addEventListener('click', runParseQuestionPaper);
+    }
 
     var classList = await fb.loadClasses() || DEFAULT_CLASSES;
     var savedList = await fb.loadAssessments() || [];
@@ -864,39 +985,120 @@
       var stuList = cleanStudentList(await fb.loadStudents(classId) || []);
       var qLen = qs.length || 5;
       var qpInput = $('#key');
+      var akInput = $('#answerKey');
       var qpFile = (qpInput && qpInput.files && qpInput.files[0]) ? qpInput.files[0] : null;
+      var akFile = (akInput && akInput.files && akInput.files[0]) ? akInput.files[0] : null;
+      var pdfPasswordVal = ($('#pdfPasswordInput') && $('#pdfPasswordInput').value) ? $('#pdfPasswordInput').value : '';
+      var rubricText = qs.map(function (q, idx) {
+        return 'Q' + (idx + 1) + ' (' + (q.marks || 1) + ' marks)' + (q.topic ? ': ' + q.topic : '');
+      }).join('\n');
+
       var uploadedFiles = files.filter(function (f) { return Boolean(f.fileObj); });
 
       var realRows = [];
       var submissionIdsByStudent = {};
       var unnamedList = [];
+      var errorCount = 0;
+
+      var progCard = $('#gradingProgressCard');
+      var progTitle = $('#progTitle');
+      var progPct = $('#progPct');
+      var progFill = $('#progFill');
+      var progDetail = $('#progDetail');
+      var progLog = $('#progLog');
+      var progActions = $('#progActions');
+      var progOpenResults = $('#progOpenResults');
 
       if (uploadedFiles.length > 0) {
+        if (progCard) progCard.hidden = false;
+        if (progActions) progActions.hidden = true;
+        if (progFill) progFill.style.width = '4%';
+        if (progPct) progPct.textContent = '0%';
+        if (progTitle) progTitle.textContent = 'Preparing ' + uploadedFiles.length + ' sheet' + (uploadedFiles.length === 1 ? '' : 's') + '…';
+
+        var batchStates = uploadedFiles.map(function (item, idx) {
+          return { idx: idx, name: item.name, state: 'queued', badge: 'Queued', cls: '', subId: '' };
+        });
+        function renderBatchLog() {
+          if (!progLog) return;
+          progLog.innerHTML = batchStates.map(function (b) {
+            var link = b.subId ? ' <a href="viewer.html?submission=' + encodeURIComponent(b.subId) + '&single=1" target="_blank" style="color:#F8C5B8;text-decoration:underline;margin-left:4px">View</a>' : '';
+            return '<div class="batch-item">' +
+              '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:58%">' + (b.idx + 1) + '. ' + esc(b.name) + '</span>' +
+              '<span><span class="batch-badge ' + b.cls + '">' + esc(b.badge) + '</span>' + link + '</span>' +
+              '</div>';
+          }).join('');
+        }
+        renderBatchLog();
+
         var autoTopicsMode = qs.every(function (q) { return !String(q.topic || '').trim(); });
         var collected = [];
         var maxAnnsCount = 0;
+        var totalBatch = uploadedFiles.length;
 
-        for (var fi = 0; fi < uploadedFiles.length; fi++) {
+        for (var fi = 0; fi < totalBatch; fi++) {
           var item = uploadedFiles[fi];
-          if (markBtn) markBtn.textContent = 'Marking ' + (fi + 1) + ' / ' + uploadedFiles.length + '…';
+          var isPdf = /\.pdf$/i.test(item.name || '');
+          var basePct = Math.round((fi / totalBatch) * 100);
+          var endPct = Math.round(((fi + 0.88) / totalBatch) * 100);
+          var animPct = Math.max(4, basePct);
+
+          batchStates[fi].cls = 'active';
+          batchStates[fi].badge = isPdf ? 'Scanning PDF…' : 'Scanning…';
+          renderBatchLog();
+
+          if (markBtn) markBtn.textContent = 'Paper ' + (fi + 1) + ' of ' + totalBatch + '…';
+          if (progTitle) progTitle.textContent = 'Scanning & correcting paper ' + (fi + 1) + ' of ' + totalBatch + ': ' + item.name;
+          if (progDetail) progDetail.textContent = (isPdf ? 'Rendering PDF pages & evaluating in chunks against rubric (' : 'Scanning handwriting & checking steps (') + formatBytes(item.fileObj.size) + ')…';
+          if (progPct) progPct.textContent = basePct + '%';
+          if (progFill) progFill.style.width = animPct + '%';
+
+          var stageMsgs = isPdf
+            ? ['Rendering PDF pages into high-clarity JPEGs…', 'Scanning handwritten answers page by page…', 'Comparing student solutions with Question Paper…', 'Finalizing red-pen notes & topic tags…']
+            : ['Uploading & enhancing sheet clarity…', 'Scanning handwriting & math/grammar steps…', 'Finalizing red-pen annotations…'];
+          var tickCount = 0;
+          var tickTimer = setInterval(function () {
+            tickCount++;
+            if (animPct < endPct) animPct = Math.min(endPct, animPct + Math.max(1, Math.round((endPct - basePct) / 14)));
+            if (progFill) progFill.style.width = animPct + '%';
+            if (progPct) progPct.textContent = animPct + '%';
+            if (progDetail) progDetail.textContent = stageMsgs[tickCount % stageMsgs.length];
+          }, 1200);
+
           try {
             var formData = new FormData();
             formData.append('files', item.fileObj);
             if (qpFile) formData.append('question_paper', qpFile);
+            if (akFile) formData.append('answer_key', akFile);
+            if (rubricText) formData.append('question_paper_text', rubricText);
+            if (pdfPasswordVal) formData.append('pdf_password', pdfPasswordVal);
+
             var [gradeRes, previewUrl] = await Promise.all([
               fb.authFetch('/api/grade', { method: 'POST', body: formData }),
               fb.compressImageToDataUrl(item.fileObj, 1000, 0.72)
             ]);
-            var graded = await gradeRes.json();
+            var graded = await gradeRes.json().catch(function () { return {}; });
+            if (!gradeRes.ok) {
+              var errDetail = (graded && graded.detail) || ('Server returned HTTP ' + gradeRes.status);
+              if (gradeRes.status === 422 || /password/i.test(errDetail)) {
+                if ($('#pdfPasswordBox')) $('#pdfPasswordBox').hidden = false;
+                if ($('#pdfPasswordMsg')) $('#pdfPasswordMsg').textContent = errDetail;
+              }
+              throw new Error(errDetail);
+            }
+
             var subId = 'tsub_' + Date.now().toString(36) + '_' + fi;
             var fnLower = String(item.name || '').toLowerCase();
             var fnMatch = stuList.filter(function (s) {
               var firstToken = String(s.name || '').trim().toLowerCase().split(/\s+/)[0];
               return firstToken && firstToken.length > 2 && fnLower.indexOf(firstToken) !== -1;
             })[0];
-            var matchedName = graded.student_name && graded.student_name !== 'Student Exam'
-              ? graded.student_name
-              : ((fnMatch && fnMatch.name) || (stuList[fi] && stuList[fi].name) || item.name.replace(/\.[^.]+$/, ''));
+            var matchedName = graded.student_name && !/^(student|student exam|unknown)$/i.test(String(graded.student_name).trim())
+              ? String(graded.student_name).trim()
+              : ((fnMatch && fnMatch.name) || item.name.replace(/\.[^.]+$/, ''));
+            if (submissionIdsByStudent[matchedName]) {
+              matchedName = matchedName + ' (' + (fi + 1) + ')';
+            }
 
             var subPayload = Object.assign({}, graded, {
               id: subId,
@@ -932,38 +1134,100 @@
             var anns = Array.isArray(graded.annotations) ? graded.annotations : [];
             if (anns.length > maxAnnsCount) maxAnnsCount = anns.length;
             collected.push({ matchedName: matchedName, subId: subId, graded: graded, anns: anns });
+
+            batchStates[fi].cls = 'ok';
+            batchStates[fi].subId = subId;
+            batchStates[fi].badge = (graded.overall_score || 'Graded') + (graded.total_pages > 1 ? (' · ' + graded.total_pages + 'p') : '');
           } catch (gradeErr) {
-            var fallbackName = (stuList[fi] && stuList[fi].name) || item.name;
+            errorCount++;
+            var fallbackName = (stuList[fi] && stuList[fi].name) || item.name.replace(/\.[^.]+$/, '');
             collected.push({ matchedName: fallbackName, subId: '', graded: { overall_score: 'Error', api_key_needed: true }, anns: [] });
+            batchStates[fi].cls = 'err';
+            batchStates[fi].badge = 'Error: ' + String(gradeErr.message || 'Failed').slice(0, 42);
+            if (progDetail) progDetail.textContent = 'Sheet ' + (fi + 1) + ' failed: ' + (gradeErr.message || 'Error');
+          } finally {
+            clearInterval(tickTimer);
+            var donePct = Math.round(((fi + 1) / totalBatch) * 100);
+            if (progFill) progFill.style.width = donePct + '%';
+            if (progPct) progPct.textContent = donePct + '%';
+            renderBatchLog();
           }
         }
 
-        if (autoTopicsMode && maxAnnsCount > 0) {
-          qLen = maxAnnsCount;
-          qs = qs.slice(0, maxAnnsCount);
-          while (qs.length < maxAnnsCount) qs.push({ marks: 1, topic: '' });
+        var maxMappedQ = 0;
+        collected.forEach(function (entry) {
+          entry.anns.forEach(function (a) {
+            var qn = Number(a.question_number) || 0;
+            if (qn > maxMappedQ && qn <= 25) maxMappedQ = qn;
+          });
+        });
+        if (autoTopicsMode && (maxMappedQ > 0 || maxAnnsCount > 0)) {
+          qLen = Math.min(25, maxMappedQ > 0 ? maxMappedQ : maxAnnsCount);
+          qs = qs.slice(0, qLen);
+          while (qs.length < qLen) qs.push({ marks: 1, topic: '' });
         }
 
+        var useWeightedMarks = qs.some(function (q) { return Number(q.marks) > 1; }) || collected.some(function (c) { return Number(c.graded.total_marks) > qLen; });
+
         collected.forEach(function (entry) {
+          var qScores = Array.isArray(entry.graded.question_scores) ? entry.graded.question_scores : [];
           var marks = [];
           for (var qi = 0; qi < qLen; qi++) {
-            var ann = entry.anns[qi];
-            if (ann) {
-              if (qs[qi] && !String(qs[qi].topic || '').trim() && ann.topic) {
-                qs[qi].topic = String(ann.topic).trim();
+            var qNum = qi + 1;
+            var qMax = (qs[qi] && Number(qs[qi].marks) > 0) ? Number(qs[qi].marks) : 1;
+            var qsEntry = qScores.filter(function (s) { return Number(s.question_number) === qNum; })[0];
+            var byNum = entry.anns.filter(function (a) { return Number(a.question_number) === qNum; });
+
+            if (qsEntry && qsEntry.marks_awarded != null) {
+              var earnedM = Math.max(0, Math.min(qMax, Number(qsEntry.marks_awarded) || 0));
+              if (qs[qi] && !String(qs[qi].topic || '').trim() && qsEntry.topic) qs[qi].topic = String(qsEntry.topic).trim();
+              marks.push(useWeightedMarks ? Math.round(earnedM * 100) / 100 : (earnedM * 2 >= qMax ? 'v' : 'x'));
+            } else if (byNum.length > 0) {
+              if (qs[qi] && !String(qs[qi].topic || '').trim() && byNum[0].topic) {
+                qs[qi].topic = String(byNum[0].topic).trim();
               }
-              marks.push(ann.status === 'correct' ? 'v' : 'x');
+              if (useWeightedMarks) {
+                var sumGot = byNum.reduce(function (acc, a) {
+                  return acc + (a.marks_awarded != null ? Number(a.marks_awarded) : (a.status === 'correct' ? Number(a.max_marks || 1) : 0));
+                }, 0);
+                marks.push(Math.round(Math.min(qMax, sumGot) * 100) / 100);
+              } else {
+                var okNum = byNum.filter(function (a) { return a.status === 'correct'; }).length;
+                marks.push(okNum * 2 >= byNum.length ? 'v' : 'x');
+              }
             } else {
-              marks.push(entry.graded.api_key_needed ? '?' : 'x');
+              var ann = entry.anns[qi];
+              if (ann) {
+                if (qs[qi] && !String(qs[qi].topic || '').trim() && ann.topic) {
+                  qs[qi].topic = String(ann.topic).trim();
+                }
+                if (useWeightedMarks) {
+                  var gotA = ann.marks_awarded != null ? Number(ann.marks_awarded) : (ann.status === 'correct' ? qMax : 0);
+                  marks.push(Math.round(Math.min(qMax, gotA) * 100) / 100);
+                } else {
+                  marks.push(ann.status === 'correct' ? 'v' : 'x');
+                }
+              } else {
+                marks.push(entry.graded.api_key_needed ? '?' : (useWeightedMarks ? 0 : 'x'));
+              }
             }
           }
           realRows.push({
             student: entry.matchedName,
             marks: marks,
             submissionId: entry.subId,
-            status: entry.graded.overall_score || ''
+            status: entry.graded.overall_score || '',
+            marksObtained: entry.graded.marks_obtained != null ? entry.graded.marks_obtained : null,
+            totalMarks: entry.graded.total_marks != null ? entry.graded.total_marks : null
           });
         });
+
+        if (errorCount === totalBatch) {
+          if (progTitle) progTitle.textContent = 'Could not mark uploaded sheets — see errors below';
+          if (markBtn) { markBtn.disabled = false; markBtn.textContent = 'Retry marking →'; }
+          isSavingAssessment = false;
+          return;
+        }
       } else {
         realRows = (stuList.length ? stuList : DEFAULT_STUDENTS['demo-7b']).map(function (s, idx) {
           var base = DEFAULT_RESULTS_ROWS[idx] ? DEFAULT_RESULTS_ROWS[idx].slice(1) : [];
@@ -997,7 +1261,18 @@
         targetCls.note = (payload.title || 'Assessment') + ' · saved';
         await fb.saveClass(targetCls);
       }
-      location.href = 'results.html?assessment=' + encodeURIComponent(savedId);
+      var resHref = 'results.html?assessment=' + encodeURIComponent(savedId);
+      if (uploadedFiles.length > 0 && progCard) {
+        if (progTitle) progTitle.textContent = errorCount ? ('Completed with ' + errorCount + ' issue(s)') : ('✓ All ' + uploadedFiles.length + ' sheet(s) marked & saved!');
+        if (progDetail) progDetail.textContent = errorCount ? 'Click below to view graded sheets or inspect failed items above.' : 'Redirecting to class results…';
+        if (progOpenResults) progOpenResults.href = resHref;
+        if (progActions) progActions.hidden = false;
+        if (markBtn) { markBtn.disabled = false; markBtn.textContent = 'Mark pages →'; }
+        isSavingAssessment = false;
+        if (errorCount === 0) setTimeout(function () { location.href = resHref; }, 900);
+        return;
+      }
+      location.href = resHref;
     });
 
     var ac = $('#ac');
@@ -1081,6 +1356,22 @@
 
     var rows = normalizeRows(activeAssessment.resultsRows);
     var qCount = (activeAssessment.questions && activeAssessment.questions.length) || (rows[0] ? Math.max(1, rows[0].length - 1) : 5);
+    var qSpecs = activeAssessment.questions || [];
+    function getQMax(qi) {
+      return (qSpecs[qi] && Number(qSpecs[qi].marks) > 0) ? Number(qSpecs[qi].marks) : 1;
+    }
+    var hasMultiMarks = false;
+    for (var chkQ = 0; chkQ < qCount; chkQ++) {
+      if (getQMax(chkQ) > 1) { hasMultiMarks = true; break; }
+    }
+    if (!hasMultiMarks) {
+      hasMultiMarks = rows.some(function (r) {
+        return r.slice(1, qCount + 1).some(function (m) { return typeof m === 'number' && m !== 0 && m !== 1; });
+      });
+    }
+    var totalMaxMarks = 0;
+    for (var tmQ = 0; tmQ < qCount; tmQ++) totalMaxMarks += getQMax(tmQ);
+
     var unnamed = activeAssessment.unnamedSheets || [];
     var classRoster = await fb.loadStudents(activeAssessment.classId || 'demo-7b') || [];
     var roster = ['Naina Patel', 'Rohan Das', 'Sara Khan', 'Vivaan Joshi'];
@@ -1095,38 +1386,54 @@
       var headEl = $('#registerHead');
       if (headEl) {
         var qCols = [];
-        for (var qi = 0; qi < qCount; qi++) qCols.push('<th>Q' + (qi + 1) + '</th>');
-        headEl.innerHTML = '<tr><th>Student</th>' + qCols.join('') + '<th class="total">/' + qCount + '</th><th><span class="sr-only">Open sheet</span></th></tr>';
+        for (var qi = 0; qi < qCount; qi++) {
+          var qM = getQMax(qi);
+          qCols.push('<th>Q' + (qi + 1) + (hasMultiMarks ? '<span class="tiny muted" style="display:block;font-weight:400">/' + fmtMark(qM) + '</span>' : '') + '</th>');
+        }
+        headEl.innerHTML = '<tr><th>Student</th>' + qCols.join('') + '<th class="total">/' + fmtMark(totalMaxMarks) + '</th><th><span class="sr-only">Open sheet</span></th></tr>';
       }
-      if ($('#avgTotal')) $('#avgTotal').textContent = '/' + qCount;
+      if ($('#avgTotal')) $('#avgTotal').textContent = '/' + fmtMark(totalMaxMarks);
 
       var subMap = activeAssessment.submissionIdsByStudent || {};
       $('#register').innerHTML = rows.map(function (r, ri) {
         var marks = r.slice(1, qCount + 1);
-        while (marks.length < qCount) marks.push('v');
-        var total = marks.filter(function (m) { return m === 'v'; }).length;
+        while (marks.length < qCount) marks.push(hasMultiMarks ? 0 : 'v');
+        var totalEarned = 0;
+        var cellsHtml = marks.map(function (m, qi) {
+          var qM = getQMax(qi);
+          var earned = cellEarned(m, qM);
+          totalEarned += earned;
+          var isNumericMode = hasMultiMarks || (typeof m === 'number' && m !== 0 && m !== 1);
+          var cellLabel = isNumericMode ? fmtMark(earned) : (m === 'v' ? '✓' : (m === '?' ? '?' : '✗'));
+          var isLow = m === '?' || (earned * 2 < qM);
+          return '<td class="' + (isLow ? 'x' : '') + '"><button type="button" data-r="' + ri + '" data-q="' + (qi + 1) + '" aria-label="' + esc(r[0]) + ' Q' + (qi + 1) + ': ' + fmtMark(earned) + ' out of ' + fmtMark(qM) + '. Click to edit." style="border:0;background:none;font:inherit;color:inherit;cursor:pointer;min-width:36px;min-height:40px">' + cellLabel + '</button></td>';
+        }).join('');
+        var rowPct = totalMaxMarks > 0 ? Math.round((totalEarned / totalMaxMarks) * 100) : 0;
         var sampleKey = ri === 0 ? 'user_math_photo.jpg' : ri === 2 ? 'roll37_class9' : ri === 1 ? 'math_grade7_algebra.png' : 'english_grade5_grammar.png';
         var subId = subMap[r[0]];
         var sheetHref = subId ? ('viewer.html?submission=' + encodeURIComponent(subId) + '&single=1') : ('viewer.html?sample=' + sampleKey + '&single=1');
-        return '<tr><td>' + esc(r[0]) + '</td>' + marks.map(function (m, qi) {
-          var markChar = m === 'v' ? '✓' : (m === '?' ? '?' : '✗');
-          return '<td class="' + (m === 'v' ? '' : 'x') + '"><button type="button" data-r="' + ri + '" data-q="' + (qi + 1) + '" aria-label="' + esc(r[0]) + ' Q' + (qi + 1) + ': ' + (m === 'v' ? 'right' : m === '?' ? 'ungraded' : 'wrong') + '. Click to change." style="border:0;background:none;font:inherit;color:inherit;cursor:pointer;min-width:36px;min-height:40px">' + markChar + '</button></td>';
-        }).join('') + '<td class="total">' + total + '</td><td class="link"><a href="' + sheetHref + '" title="Open Spatial Canvas with Red Pen Annotations">sheet ✍️</a></td></tr>';
+        return '<tr><td><a href="' + sheetHref + '" style="color:inherit;text-decoration:underline;text-underline-offset:3px" title="Open Spatial Canvas with Red Pen Annotations">' + esc(r[0]) + '</a></td>' + cellsHtml + '<td class="total">' + fmtMark(totalEarned) + (hasMultiMarks ? ' <span class="tiny muted">(' + rowPct + '%)</span>' : '') + '</td><td class="link"><a href="' + sheetHref + '" title="Open Spatial Canvas with Red Pen Annotations">sheet ✍️</a></td></tr>';
       }).join('');
 
-      var sum = rows.reduce(function (t, r) { return t + r.slice(1, qCount + 1).filter(function (m) { return m === 'v'; }).length; }, 0);
+      var sum = rows.reduce(function (t, r) {
+        var rTot = 0;
+        for (var qi = 0; qi < qCount; qi++) rTot += cellEarned(r[qi + 1], getQMax(qi));
+        return t + rTot;
+      }, 0);
       $('#avg').textContent = rows.length ? (sum / rows.length).toFixed(1) : '0.0';
 
-      // Compute weakest question/topic dynamically
+      // Compute weakest question/topic dynamically by percentage of QP max marks
       if ($('#weakestTopic')) {
         if (rows.length) {
-          var worstIdx = 0, worstRight = Infinity;
+          var worstIdx = 0, worstPct = Infinity;
           for (var qi = 0; qi < qCount; qi++) {
-            var right = rows.filter(function (r) { return r[qi + 1] === 'v'; }).length;
-            if (right < worstRight) { worstRight = right; worstIdx = qi; }
+            var qM = getQMax(qi);
+            var qEarnedSum = rows.reduce(function (acc, r) { return acc + cellEarned(r[qi + 1], qM); }, 0);
+            var pctRatio = (rows.length * qM) > 0 ? (qEarnedSum / (rows.length * qM)) : 0;
+            if (pctRatio < worstPct) { worstPct = pctRatio; worstIdx = qi; }
           }
           var qMeta = activeAssessment.questions && activeAssessment.questions[worstIdx];
-          $('#weakestTopic').textContent = 'Weakest: Q' + (worstIdx + 1) + (qMeta && qMeta.topic ? (' · ' + qMeta.topic) : '');
+          $('#weakestTopic').textContent = 'Weakest: Q' + (worstIdx + 1) + (qMeta && qMeta.topic ? (' · ' + qMeta.topic) : '') + ' (' + Math.round(worstPct * 100) + '%)';
         } else {
           $('#weakestTopic').textContent = 'Weakest: —';
         }
@@ -1152,7 +1459,17 @@
     $('#register').addEventListener('click', async function (e) {
       var b = e.target.closest('button[data-r]'); if (!b) return;
       var r = rows[+b.dataset.r], q = +b.dataset.q;
-      r[q] = r[q] === 'v' ? 'x' : 'v';
+      var qM = getQMax(q - 1);
+      if (qM > 1) {
+        var cur = cellEarned(r[q], qM);
+        var entered = prompt('Enter marks for ' + r[0] + ' Q' + q + ' (0 to ' + fmtMark(qM) + '):', fmtMark(cur));
+        if (entered === null) return;
+        var parsedM = parseFloat(entered);
+        if (isNaN(parsedM)) return;
+        r[q] = Math.round(Math.max(0, Math.min(qM, parsedM)) * 100) / 100;
+      } else {
+        r[q] = (r[q] === 'v' || r[q] === 1) ? 'x' : 'v';
+      }
       render();
       await persistAssessmentState();
     });
@@ -1262,17 +1579,17 @@
           if (!studentStats[sName]) studentStats[sName] = {};
           var marks = r.slice(1);
           marks.forEach(function (m, qi) {
+            var qM = (qs[qi] && Number(qs[qi].marks) > 0) ? Number(qs[qi].marks) : 1;
+            var earned = cellEarned(m, qM);
             var topic = (qs[qi] && qs[qi].topic) || ('Question ' + (qi + 1));
             if (!topicStats[topic]) topicStats[topic] = { ok: 0, total: 0 };
             if (!studentStats[sName][topic]) studentStats[sName][topic] = { ok: 0, total: 0 };
-            topicStats[topic].total++;
-            studentStats[sName][topic].total++;
-            totalAnswers++;
-            if (m === 'v') {
-              topicStats[topic].ok++;
-              studentStats[sName][topic].ok++;
-              totalCorrect++;
-            }
+            topicStats[topic].total += qM;
+            studentStats[sName][topic].total += qM;
+            totalAnswers += qM;
+            topicStats[topic].ok += earned;
+            studentStats[sName][topic].ok += earned;
+            totalCorrect += earned;
           });
         });
       });
@@ -1822,7 +2139,22 @@
 
         var btn = $('#parentGradeBtn');
         btn.disabled = true;
-        btn.textContent = 'Grading worksheet…';
+        btn.textContent = 'Scanning & grading…';
+        var pBox = $('#parentProgressBox');
+        var pFill = $('#parentProgFill');
+        var pPct = $('#parentProgPct');
+        var pText = $('#parentProgText');
+        var pPercent = 12;
+        if (pBox) pBox.hidden = false;
+        if (pFill) pFill.style.width = '12%';
+        if (pPct) pPct.textContent = '12%';
+        if (pText) pText.textContent = /\.pdf$/i.test(ansFile.name || '') ? 'Rendering PDF pages & scanning handwriting…' : 'Scanning handwriting & checking answers…';
+        var pTicker = setInterval(function () {
+          if (pPercent < 88) pPercent += 4;
+          if (pFill) pFill.style.width = pPercent + '%';
+          if (pPct) pPct.textContent = pPercent + '%';
+          if (pText && pPercent > 45) pText.textContent = 'Correcting against rubric & preparing red-pen review…';
+        }, 1400);
         try {
           var formData = new FormData();
           formData.append('files', ansFile);
@@ -1864,7 +2196,7 @@
           $('#parentAnsFile').value = '';
           if ($('#parentAnsName')) $('#parentAnsName').textContent = 'Drop or choose answer sheet';
           if ($('#parentQpFile')) $('#parentQpFile').value = '';
-          if ($('#parentQpName')) $('#parentQpName').textContent = '+ Attach question paper (PDF or Image)';
+          if ($('#parentQpName')) $('#parentQpName').textContent = '+ Attach question paper (.pdf, .docx, image)';
 
           await fb.saveSubmission(subPayload);
           if (!graded.api_key_needed) {
@@ -1890,6 +2222,10 @@
           errEl.textContent = err.message || 'Worksheet grading failed.';
           errEl.hidden = false;
         } finally {
+          clearInterval(pTicker);
+          if (pFill) pFill.style.width = '100%';
+          if (pPct) pPct.textContent = '100%';
+          if (pBox) pBox.hidden = true;
           btn.disabled = usage.sheetsCount >= usage.limit;
           btn.textContent = 'Mark Child\'s Sheet →';
         }

@@ -3,9 +3,36 @@ import json
 import base64
 import time
 import hashlib
-from typing import Optional, Tuple, Dict, Any
+import uuid
+import re
+import concurrent.futures
+from typing import Optional, Tuple, Dict, Any, List
 from io import BytesIO
-from PIL import Image
+from PIL import Image, ImageOps
+
+try:
+    import pypdfium2 as pdfium
+    PDFIUM_AVAILABLE = True
+except ImportError:
+    PDFIUM_AVAILABLE = False
+
+try:
+    from pypdf import PdfReader
+    PYPDF_AVAILABLE = True
+except ImportError:
+    PYPDF_AVAILABLE = False
+
+try:
+    from docx import Document as DocxDocument
+    DOCX_AVAILABLE = True
+except ImportError:
+    DOCX_AVAILABLE = False
+
+
+class PDFPasswordError(ValueError):
+    """Raised when an uploaded PDF is encrypted and cannot be opened with the provided password."""
+    pass
+
 
 # Google GenAI SDK
 try:
@@ -534,304 +561,882 @@ def find_matching_sample(image_path: str, filename: str) -> Optional[dict]:
 
     return None
 
-def analyze_worksheet(
-    image_path: str,
-    api_key: str = None,
-    question_paper_path: str = None,
-    question_paper_text: str = None,
-    student_name_hint: str = None,
+def _get_model_candidates() -> List[Tuple[str, str]]:
+    """Returns ordered (model_name, api_version) pairs avoiding deprecated Gemini models."""
+    deprecated = {"gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite"}
+    model_candidates = [
+        ("gemini-flash-latest", "v1beta"),
+        ("gemini-3.5-flash", "v1beta"),
+        ("gemini-3.5-flash", "v1"),
+        ("gemini-flash-lite-latest", "v1beta"),
+        ("gemini-3.5-flash-lite", "v1beta"),
+        ("gemini-2.5-flash", "v1beta"),
+        ("gemini-2.5-flash", "v1"),
+    ]
+    active_candidates: List[Tuple[str, str]] = []
+    env_m = os.environ.get("GEMINI_MODEL")
+    if env_m:
+        if env_m in deprecated:
+            env_m = "gemini-flash-latest"
+        active_candidates.append((env_m, "v1beta"))
+        active_candidates.append((env_m, "v1"))
+    for cand in model_candidates:
+        if cand not in active_candidates and cand[0] not in deprecated:
+            active_candidates.append(cand)
+    return active_candidates[:4]
+
+
+def _open_pil_optimized(image_path: str, max_dim: int = 1280, save_back: bool = False) -> Image.Image:
+    """Opens an image, applies EXIF orientation, normalizes to RGB, and downscales above max_dim."""
+    pil_image = Image.open(image_path)
+    try:
+        pil_image = ImageOps.exif_transpose(pil_image)
+    except Exception:
+        pass
+    if pil_image.mode not in ("RGB", "L"):
+        pil_image = pil_image.convert("RGB")
+    if max(pil_image.size) > max_dim:
+        ratio = max_dim / max(pil_image.size)
+        new_size = (max(1, int(pil_image.size[0] * ratio)), max(1, int(pil_image.size[1] * ratio)))
+        pil_image = pil_image.resize(new_size, Image.Resampling.LANCZOS)
+        if save_back:
+            try:
+                pil_image.save(image_path, quality=88, optimize=True)
+            except Exception:
+                pass
+    return pil_image
+
+
+def _ensure_pdf_unlocked(pdf_path: str, pdf_password: Optional[str] = None) -> int:
+    """Validates PDF decryption via pypdf if available and returns page count."""
+    if not PYPDF_AVAILABLE:
+        return 0
+    reader = PdfReader(pdf_path)
+    if reader.is_encrypted:
+        pwd = pdf_password or ""
+        try:
+            res = reader.decrypt(pwd)
+        except Exception:
+            res = 0
+        if not res:
+            raise PDFPasswordError(
+                f"'{os.path.basename(pdf_path)}' is password-protected. Please enter the PDF password or upload the unlocked PDF/DOCX file."
+            )
+    return len(reader.pages)
+
+
+def render_pdf_to_images(
+    pdf_path: str,
+    out_dir: str,
+    prefix: Optional[str] = None,
+    max_dim: int = 1280,
+    max_pages: int = 35,
+    pdf_password: Optional[str] = None,
+) -> List[str]:
+    """
+    Renders PDF pages to compressed JPEG images in out_dir using pypdfium2.
+    Raises PDFPasswordError if encrypted and password fails.
+    """
+    if not PDFIUM_AVAILABLE:
+        raise RuntimeError("PDF rendering library (pypdfium2) is not installed on the server.")
+    os.makedirs(out_dir, exist_ok=True)
+    _ensure_pdf_unlocked(pdf_path, pdf_password=pdf_password)
+
+    try:
+        doc = pdfium.PdfDocument(pdf_path, password=pdf_password or None)
+    except Exception as exc:
+        msg = str(exc).lower()
+        if "password" in msg or "encrypt" in msg:
+            raise PDFPasswordError(
+                f"'{os.path.basename(pdf_path)}' is password-protected. Please enter the PDF password or upload the unlocked PDF/DOCX file."
+            ) from exc
+        raise RuntimeError(f"Could not open PDF '{os.path.basename(pdf_path)}': {exc}") from exc
+
+    stem_prefix = prefix or f"pdf_{uuid.uuid4().hex[:10]}"
+    out_paths: List[str] = []
+    try:
+        total_pages = len(doc)
+        limit = min(total_pages, max_pages) if max_pages > 0 else total_pages
+        for idx in range(limit):
+            page = doc[idx]
+            try:
+                w_pt, h_pt = page.get_size()
+                longest_pt = max(w_pt or 612.0, h_pt or 792.0)
+                scale = max(1.0, min(2.2, max_dim / longest_pt))
+                bitmap = page.render(scale=scale)
+                pil_img = bitmap.to_pil().convert("RGB")
+            finally:
+                page.close()
+            if max(pil_img.size) > max_dim:
+                ratio = max_dim / max(pil_img.size)
+                pil_img = pil_img.resize(
+                    (max(1, int(pil_img.size[0] * ratio)), max(1, int(pil_img.size[1] * ratio))),
+                    Image.Resampling.LANCZOS,
+                )
+            out_path = os.path.join(out_dir, f"{stem_prefix}_p{idx + 1}.jpg")
+            pil_img.save(out_path, format="JPEG", quality=85, optimize=True)
+            out_paths.append(out_path)
+    finally:
+        doc.close()
+
+    if not out_paths:
+        raise RuntimeError(f"PDF '{os.path.basename(pdf_path)}' contains no renderable pages.")
+    return out_paths
+
+
+def extract_document_text(path: str, pdf_password: Optional[str] = None, max_chars: int = 28000) -> str:
+    """
+    Extracts readable text from .docx (with merged-cell deduplication), .pdf, or .txt/.md files.
+    Returns '' for image files or scanned PDFs with negligible embedded text.
+    """
+    if not path or not os.path.exists(path):
+        return ""
+    ext = os.path.splitext(path)[1].lower()
+    if ext == ".docx":
+        if not DOCX_AVAILABLE:
+            raise RuntimeError("DOCX parser (python-docx) is not installed on the server.")
+        doc = DocxDocument(path)
+        lines: List[str] = []
+        for para in doc.paragraphs:
+            txt = (para.text or "").strip()
+            if txt:
+                lines.append(txt)
+        for tbl in doc.tables:
+            for row in tbl.rows:
+                seen_tcs = set()
+                row_vals: List[str] = []
+                for cell in row.cells:
+                    tc_id = id(cell._tc)
+                    if tc_id in seen_tcs:
+                        continue
+                    seen_tcs.add(tc_id)
+                    c_txt = re.sub(r"\s+", " ", (cell.text or "").strip())
+                    if c_txt:
+                        row_vals.append(c_txt)
+                if row_vals:
+                    lines.append(" | ".join(row_vals))
+        return "\n".join(lines)[:max_chars]
+
+    if ext == ".pdf":
+        if not PYPDF_AVAILABLE:
+            return ""
+        reader = PdfReader(path)
+        if reader.is_encrypted:
+            pwd = pdf_password or ""
+            try:
+                res = reader.decrypt(pwd)
+            except Exception:
+                res = 0
+            if not res:
+                raise PDFPasswordError(
+                    f"'{os.path.basename(path)}' is password-protected. Please enter the PDF password or upload the unlocked PDF/DOCX file."
+                )
+        chunks: List[str] = []
+        for idx, page in enumerate(reader.pages, start=1):
+            t = (page.extract_text() or "").strip()
+            if t:
+                chunks.append(f"[Page {idx}]\n{t}")
+        return "\n\n".join(chunks)[:max_chars]
+
+    if ext in (".txt", ".md"):
+        with open(path, "r", encoding="utf-8", errors="ignore") as f:
+            return f.read(max_chars)
+    return ""
+
+
+def _prepare_reference_material(
+    doc_path: Optional[str],
+    label: str,
+    temp_dir: Optional[str] = None,
+    pdf_password: Optional[str] = None,
+    max_ref_pages: int = 8,
+) -> Tuple[List[Any], bool]:
+    """
+    Converts a reference document (Question Paper or Answer Scheme in PDF/DOCX/Image)
+    into compact Gemini multimodal parts without passing encrypted PDFs raw.
+    """
+    if not doc_path or not os.path.exists(doc_path):
+        return [], False
+    ext = os.path.splitext(doc_path)[1].lower()
+    if ext in (".docx", ".txt", ".md"):
+        txt = extract_document_text(doc_path, pdf_password=pdf_password)
+        if txt.strip():
+            return [f"### {label} ({os.path.basename(doc_path)}):\n{txt.strip()}"], True
+        return [], False
+
+    if ext == ".pdf":
+        # Check decryption + try extracting embedded text first (fast & handles multi-page text QPs)
+        txt = extract_document_text(doc_path, pdf_password=pdf_password)
+        if len(txt.strip()) >= 120:
+            return [f"### {label} ({os.path.basename(doc_path)}):\n{txt.strip()}"], True
+        # Scanned/graphical PDF: render up to max_ref_pages JPEGs
+        out_dir = temp_dir or os.path.dirname(doc_path)
+        cache_prefix = f"ref_{hashlib.md5(doc_path.encode('utf-8')).hexdigest()[:10]}"
+        rendered = render_pdf_to_images(
+            doc_path,
+            out_dir=out_dir,
+            prefix=cache_prefix,
+            max_dim=1150,
+            max_pages=max_ref_pages,
+            pdf_password=pdf_password,
+        )
+        parts: List[Any] = [f"### {label} (SCANNED PDF PAGES):"]
+        for idx, p in enumerate(rendered, start=1):
+            parts.append(f"[{label} Page {idx}]")
+            parts.append(_open_pil_optimized(p, max_dim=1150))
+        return parts, True
+
+    if ext in (".png", ".jpg", ".jpeg", ".webp"):
+        return [f"### {label} (IMAGE):", _open_pil_optimized(doc_path, max_dim=1280)], True
+
+    return [], False
+
+
+def _call_gemini_structured(
+    api_key: str,
+    contents: List[Any],
+    schema: Dict[str, Any],
+    timeout_sec: float = 45.0,
+) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """Executes a structured JSON Gemini call across candidate models with clean telemetry."""
+    last_error = None
+    for model, api_ver in _get_model_candidates():
+        executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        try:
+            print(f"Calling Gemini API with model: {model} (api_version={api_ver}, timeout={int(timeout_sec)}s)...", flush=True)
+            http_opts = types.HttpOptions(timeout=int(timeout_sec * 1000), api_version=api_ver)
+            client = genai.Client(api_key=api_key, http_options=http_opts)
+
+            def _invoke():
+                return client.models.generate_content(
+                    model=model,
+                    contents=contents,
+                    config=types.GenerateContentConfig(
+                        response_mime_type="application/json",
+                        response_schema=schema,
+                    ),
+                )
+
+            start_call = time.time()
+            future = executor.submit(_invoke)
+            response = future.result(timeout=timeout_sec)
+            call_latency = round(time.time() - start_call, 2)
+            executor.shutdown(wait=False, cancel_futures=True)
+
+            print(f"Successfully completed Gemini call with {model} ({api_ver}) in {call_latency}s!", flush=True)
+            parsed = json.loads(response.text)
+
+            prompt_tokens = 580
+            candidate_tokens = len(response.text) // 4
+            if hasattr(response, "usage_metadata") and response.usage_metadata:
+                p = getattr(response.usage_metadata, "prompt_token_count", 0)
+                c = getattr(response.usage_metadata, "candidates_token_count", 0)
+                if p:
+                    prompt_tokens = p
+                if c:
+                    candidate_tokens = c
+            total_tokens = prompt_tokens + candidate_tokens
+            cost = (prompt_tokens * 0.00000010) + (candidate_tokens * 0.00000040)
+            telemetry = {
+                "model_used": f"{model} ({api_ver})",
+                "prompt_tokens": prompt_tokens,
+                "candidate_tokens": candidate_tokens,
+                "total_tokens": total_tokens,
+                "cost_usd": cost,
+                "latency_sec": call_latency,
+            }
+            return parsed, telemetry
+        except concurrent.futures.TimeoutError:
+            print(f"Model {model} ({api_ver}) timed out after {int(timeout_sec)}s. Trying next...", flush=True)
+            last_error = TimeoutError(f"Model {model} ({api_ver}) timed out after {int(timeout_sec)}s")
+        except Exception as err:
+            print(f"Model {model} ({api_ver}) returned: {err}. Attempting next...", flush=True)
+            last_error = err
+        finally:
+            executor.shutdown(wait=False, cancel_futures=True)
+    raise last_error or RuntimeError("All Gemini model attempts failed.")
+
+
+def parse_question_paper(
+    qp_path: str,
+    api_key: Optional[str] = None,
+    answer_key_path: Optional[str] = None,
+    pdf_password: Optional[str] = None,
+    temp_dir: Optional[str] = None,
+) -> Dict[str, Any]:
+    """
+    Extracts structured assessment metadata (title, subject, total_marks, and numbered
+    questions with marks and concise topic tags) from a Question Paper (.pdf/.docx/image)
+    and optional Answer Scheme/Blueprint so the Teacher panel can auto-populate.
+    """
+    effective_api_key = api_key or os.environ.get("GEMINI_API_KEY")
+    contents: List[Any] = []
+    qp_parts, has_qp = _prepare_reference_material(
+        qp_path,
+        "OFFICIAL QUESTION PAPER",
+        temp_dir=temp_dir,
+        pdf_password=pdf_password,
+        max_ref_pages=10,
+    )
+    if not has_qp:
+        raise ValueError(f"Could not extract readable content from '{os.path.basename(qp_path)}'.")
+    contents.extend(qp_parts)
+
+    if answer_key_path and os.path.exists(answer_key_path):
+        ak_parts, has_ak = _prepare_reference_material(
+            answer_key_path,
+            "OFFICIAL ANSWER SCHEME / MARKING KEY",
+            temp_dir=temp_dir,
+            pdf_password=pdf_password,
+            max_ref_pages=8,
+        )
+        if has_ak:
+            contents.extend(ak_parts)
+
+    if not effective_api_key or not GENAI_AVAILABLE:
+        return {
+            "api_key_needed": True,
+            "title": os.path.splitext(os.path.basename(qp_path))[0].replace("_", " "),
+            "subject": "General",
+            "total_marks": 0,
+            "questions": [],
+        }
+
+    prompt = """
+    Analyze the provided Question Paper (and Answer Scheme / Blueprint if present) to populate a teacher's assessment setup form.
+    - 'title': Clean, concise exam title (e.g. "Class 9 English Periodic Test 2 - Set B").
+    - 'subject': Subject name (e.g. "English", "Mathematics", "Hindi", "Science").
+    - 'total_marks': Total maximum marks on the question paper (integer).
+    - 'questions': Ordered list of main questions Q1, Q2, Q3, ... (for long reading passages or grammar sections, group by the main numbered question or logical sub-section up to 25 items max so a teacher can track mastery by topic cleanly).
+      For each question item:
+      - 'question_number': Integer (1, 2, 3...)
+      - 'label': Short display identifier (e.g. "Q1", "Q2", "Q3 (Grammar)")
+      - 'marks': Marks allotted to this question (integer >= 1)
+      - 'topic': Concise syllabus/concept topic tag (3-6 words, e.g. "Reading Comprehension", "Reported Speech & Tenses", "Literature Extract - Poetry", "Formal Letter Writing")
+      - 'summary': One-line description of what the question asks.
+    """
+    contents.append(prompt)
+
+    schema = {
+        "type": "OBJECT",
+        "properties": {
+            "title": {"type": "STRING"},
+            "subject": {"type": "STRING"},
+            "total_marks": {"type": "INTEGER"},
+            "questions": {
+                "type": "ARRAY",
+                "items": {
+                    "type": "OBJECT",
+                    "properties": {
+                        "question_number": {"type": "INTEGER"},
+                        "label": {"type": "STRING"},
+                        "marks": {"type": "INTEGER"},
+                        "topic": {"type": "STRING"},
+                        "summary": {"type": "STRING"},
+                    },
+                    "required": ["question_number", "marks", "topic"],
+                },
+            },
+        },
+        "required": ["title", "subject", "total_marks", "questions"],
+    }
+
+    parsed, telemetry = _call_gemini_structured(effective_api_key, contents, schema, timeout_sec=45.0)
+    parsed["telemetry"] = {
+        "model_used": telemetry["model_used"],
+        "prompt_tokens": telemetry["prompt_tokens"],
+        "candidate_tokens": telemetry["candidate_tokens"],
+        "total_tokens": telemetry["total_tokens"],
+        "cost_usd": f"${telemetry['cost_usd']:.6f}",
+        "latency_sec": telemetry["latency_sec"],
+    }
+    return parsed
+
+
+def _fmt_mark(val: float) -> str:
+    """Formats a mark number cleanly (e.g. 80.0 -> '80', 58.5 -> '58.5')."""
+    rounded = round(float(val or 0), 2)
+    if abs(rounded - round(rounded)) < 1e-6:
+        return str(int(round(rounded)))
+    return f"{rounded:.2f}".rstrip("0").rstrip(".")
+
+
+def _parse_rubric_specs(question_paper_text: Optional[str]) -> List[Dict[str, Any]]:
+    """Parses structured 'Q1 (10 marks): Topic' lines into sorted question specs."""
+    if not question_paper_text:
+        return []
+    specs: List[Dict[str, Any]] = []
+    seen = set()
+    for line in question_paper_text.splitlines():
+        m = re.match(r"^\s*Q\s*(\d+)\s*\(\s*([\d.]+)\s*(?:marks?|m)\s*\)\s*(?::\s*(.*))?$", line.strip(), re.I)
+        if m:
+            q_num = int(m.group(1))
+            if q_num in seen:
+                continue
+            seen.add(q_num)
+            q_marks = max(0.5, float(m.group(2)))
+            q_topic = (m.group(3) or "").strip()
+            specs.append({"question_number": q_num, "marks": q_marks, "topic": q_topic})
+    specs.sort(key=lambda x: x["question_number"])
+    return specs
+
+
+def _compute_mark_totals(
+    annotations: List[dict],
+    rubric_specs: Optional[List[Dict[str, Any]]] = None,
+) -> Dict[str, Any]:
+    """
+    Aggregates numeric marks_awarded and max_marks per question and overall total
+    strictly aligned to the Question Paper rubric when available.
+    """
+    question_scores: List[Dict[str, Any]] = []
+
+    if rubric_specs:
+        by_q: Dict[int, List[dict]] = {}
+        for ann in annotations:
+            qn = int(ann.get("question_number") or 0)
+            by_q.setdefault(qn, []).append(ann)
+
+        for spec in rubric_specs:
+            qn = spec["question_number"]
+            q_max = float(spec["marks"])
+            q_topic = spec.get("topic") or ""
+            q_anns = by_q.get(qn, [])
+            if not q_anns:
+                earned = 0.0
+            else:
+                raw_earned = sum(
+                    float(a["marks_awarded"]) if a.get("marks_awarded") is not None else (
+                        float(a.get("max_marks") or 1.0) if str(a.get("status", "")).lower() == "correct" else 0.0
+                    )
+                    for a in q_anns
+                )
+                raw_max = sum(
+                    float(a["max_marks"]) if a.get("max_marks") is not None else 1.0
+                    for a in q_anns
+                )
+                if raw_max <= 0:
+                    ok_cnt = sum(1 for a in q_anns if str(a.get("status", "")).lower() == "correct")
+                    earned = round((ok_cnt / len(q_anns)) * q_max, 2)
+                elif raw_max > q_max * 1.15:
+                    # Student answered both OR-choices or Gemini split into extra weights: scale conservatively & clamp
+                    earned = min(q_max, round(raw_earned * (q_max / raw_max), 2))
+                else:
+                    earned = min(q_max, round(raw_earned, 2))
+                if not q_topic:
+                    q_topic = str(q_anns[0].get("topic") or "").strip()
+
+            question_scores.append({
+                "question_number": qn,
+                "topic": q_topic,
+                "marks_awarded": round(earned, 2),
+                "max_marks": round(q_max, 2),
+            })
+    else:
+        grouped: Dict[int, List[dict]] = {}
+        for idx, ann in enumerate(annotations, start=1):
+            qn = int(ann.get("question_number") or idx)
+            grouped.setdefault(qn, []).append(ann)
+        for qn in sorted(grouped.keys()):
+            q_anns = grouped[qn]
+            q_max = 0.0
+            q_earned = 0.0
+            for a in q_anns:
+                m_max = float(a["max_marks"]) if (a.get("max_marks") is not None and float(a["max_marks"]) > 0) else 1.0
+                if a.get("marks_awarded") is not None:
+                    m_got = max(0.0, min(m_max, float(a["marks_awarded"])))
+                else:
+                    m_got = m_max if str(a.get("status", "")).lower() == "correct" else 0.0
+                q_max += m_max
+                q_earned += m_got
+            question_scores.append({
+                "question_number": qn,
+                "topic": str(q_anns[0].get("topic") or "").strip(),
+                "marks_awarded": round(q_earned, 2),
+                "max_marks": round(q_max, 2),
+            })
+
+    marks_obtained = round(sum(item["marks_awarded"] for item in question_scores), 2)
+    total_marks = round(sum(item["max_marks"] for item in question_scores), 2)
+    pct = int(round((marks_obtained / total_marks) * 100)) if total_marks > 0 else 0
+    return {
+        "marks_obtained": marks_obtained,
+        "total_marks": total_marks,
+        "percentage": pct,
+        "question_scores": question_scores,
+        "overall_score": f"{_fmt_mark(marks_obtained)} / {_fmt_mark(total_marks)} ({pct}%)" if total_marks > 0 else "Reviewed",
+    }
+
+
+def analyze_worksheet_pages(
+    image_paths: List[str],
+    api_key: Optional[str] = None,
+    question_paper_path: Optional[str] = None,
+    answer_key_path: Optional[str] = None,
+    question_paper_text: Optional[str] = None,
+    student_name_hint: Optional[str] = None,
+    pdf_password: Optional[str] = None,
+    temp_dir: Optional[str] = None,
+    chunk_size: int = 8,
+    source_filename: Optional[str] = None,
 ) -> dict:
     """
-    Grades a handwritten worksheet image using Gemini Vision with spatial bounding boxes.
-    Supports optional Question Paper / Marking Scheme (PDF or Image or text) for grounded grading.
-    Never superimposes unrelated mock samples onto custom student exams.
+    Grades a single-page or multi-page handwritten student booklet using Gemini Vision.
+    Splits multi-page booklets into sequential chunks so large 16-25 page PDFs grade
+    accurately without hitting token or timeout limits, mapping every annotation to page_number.
     """
-    filename = os.path.basename(image_path)
-    matched_sample = find_matching_sample(image_path, filename)
+    if not image_paths:
+        raise ValueError("No worksheet pages provided for grading.")
+
+    first_path = image_paths[0]
+    filename = source_filename or os.path.basename(first_path)
+    matched_sample = find_matching_sample(first_path, filename)
     effective_api_key = api_key or os.environ.get("GEMINI_API_KEY")
 
-    # If no API key configured: return matched sample if known, otherwise prompt for key
     if not effective_api_key:
         if matched_sample:
             return matched_sample
         return {
-            "student_name": "Student Exam",
+            "api_key_needed": True,
+            "student_name": student_name_hint or "Student Exam",
             "subject": "math",
             "overall_score": "API Key Needed",
-            "summary": "To analyze custom handwritten exam photos with Gemini Vision, please enter your Gemini API key in the top-right settings (or configure GEMINI_API_KEY on the server). Or select an assignment from the binder to test instantly!",
-            "voice_script": "Please enter your Gemini API key to grade custom handwritten worksheets with spatial vision.",
+            "summary": "To analyze custom handwritten exam sheets with Gemini Vision, please configure GEMINI_API_KEY on the server or in settings.",
+            "voice_script": "Please configure your Gemini API key to grade custom handwritten worksheets.",
             "telemetry": {
                 "model_used": "Awaiting API Key",
                 "prompt_tokens": 0,
                 "candidate_tokens": 0,
                 "total_tokens": 0,
                 "cost_usd": "$0.000000",
-                "cost_note": "Free Tier (≤15 RPM) | Paid Tier: ~$0.0002",
-                "latency_sec": 0.05
+                "cost_note": "Free Tier (<=15 RPM) | Paid Tier: ~$0.0002",
+                "latency_sec": 0.05,
             },
-            "annotations": []
+            "annotations": [],
         }
 
     try:
-        from PIL import ImageOps
-        
-        # Auto-orient phone camera images
-        pil_image = Image.open(image_path)
-        try:
-            pil_image = ImageOps.exif_transpose(pil_image)
-        except Exception:
-            pass
-
-        # Optimize image resolution (max 1280px) to cut upload/inference time by 80%
-        max_dim = 1280
-        if max(pil_image.size) > max_dim:
-            ratio = max_dim / max(pil_image.size)
-            new_size = (int(pil_image.size[0] * ratio), int(pil_image.size[1] * ratio))
-            pil_image = pil_image.resize(new_size, Image.Resampling.LANCZOS)
-            try:
-                pil_image.save(image_path, quality=90, optimize=True)
-            except Exception:
-                pass
-
-        # Prepare multimodal contents array (Question Paper + Student Sheet + Prompt)
-        contents = []
+        ref_parts: List[Any] = []
         has_question_paper = False
 
         if question_paper_path and os.path.exists(question_paper_path):
-            qp_ext = os.path.splitext(question_paper_path)[1].lower()
-            if qp_ext == ".pdf":
-                with open(question_paper_path, "rb") as qp_f:
-                    pdf_bytes = qp_f.read()
-                contents.append("### OFFICIAL QUESTION PAPER / MARKING SCHEME (PDF):")
-                contents.append(types.Part.from_bytes(data=pdf_bytes, mime_type="application/pdf"))
+            qp_parts, ok = _prepare_reference_material(
+                question_paper_path,
+                "OFFICIAL QUESTION PAPER",
+                temp_dir=temp_dir,
+                pdf_password=pdf_password,
+                max_ref_pages=8,
+            )
+            if ok:
+                ref_parts.extend(qp_parts)
                 has_question_paper = True
-            elif qp_ext in [".png", ".jpg", ".jpeg", ".webp"]:
-                qp_img = Image.open(question_paper_path)
-                try:
-                    qp_img = ImageOps.exif_transpose(qp_img)
-                except Exception:
-                    pass
-                if max(qp_img.size) > 1280:
-                    r = 1280 / max(qp_img.size)
-                    qp_img = qp_img.resize((int(qp_img.size[0] * r), int(qp_img.size[1] * r)), Image.Resampling.LANCZOS)
-                contents.append("### OFFICIAL QUESTION PAPER / MARKING SCHEME (IMAGE):")
-                contents.append(qp_img)
+
+        if answer_key_path and os.path.exists(answer_key_path):
+            ak_parts, ok = _prepare_reference_material(
+                answer_key_path,
+                "OFFICIAL ANSWER SCHEME / MARKING KEY",
+                temp_dir=temp_dir,
+                pdf_password=pdf_password,
+                max_ref_pages=8,
+            )
+            if ok:
+                ref_parts.extend(ak_parts)
                 has_question_paper = True
 
         if question_paper_text and question_paper_text.strip():
-            contents.append(f"### OFFICIAL QUESTION PAPER / RUBRIC TEXT:\n{question_paper_text.strip()}")
+            ref_parts.append(f"### OFFICIAL QUESTION PAPER / RUBRIC & TOPICS:\n{question_paper_text.strip()}")
             has_question_paper = True
 
-        qp_instructions = ""
         if has_question_paper:
             qp_instructions = """
-            CRITICAL GROUNDING INSTRUCTIONS (QUESTION PAPER PROVIDED):
-            - Compare the student's handwritten work strictly against the questions, rubrics, formulas, and expected solutions from the provided Question Paper.
-            - Match each student question and part (e.g. Q1, Q2, T1, T2) to the exact numbering on the Question Paper.
-            - If marks or rubrics are given on the question paper, reflect the mark breakdown in 'teacher_note' (e.g. '3/4 marks: correct equation, calculation slip').
+            CRITICAL GROUNDING INSTRUCTIONS (QUESTION PAPER / RUBRIC PROVIDED):
+            - Compare the student's handwritten work strictly against the questions, expected answers, and mark allocations from the Question Paper / Answer Scheme.
+            - Match each handwritten answer (e.g. Q1, Q2, Section A/B/C items) to the exact numbering and topic on the Question Paper.
+            - Include earned/max marks inside 'teacher_note' (e.g. "2/2 marks: Accurate interpretation." or "1/3 marks: Missing stanza reference.").
             """
         else:
             qp_instructions = """
             AUTONOMOUS GRADING INSTRUCTIONS (NO SEPARATE QUESTION PAPER PROVIDED):
-            - Determine each question number, task, and student working directly from what is written on the handwritten sheet.
-            - Verify all arithmetic, algebraic steps, geometric theorems, and grammar step-by-step.
+            - Determine each question number, task, and student working directly from what is written on the handwritten sheet(s).
+            - Verify grammar, spelling, comprehension logic, and arithmetic step-by-step.
             """
 
-        name_hint_block = ""
-        if student_name_hint and str(student_name_hint).strip():
-            clean_hint = str(student_name_hint).strip()
-            name_hint_block = f"""
-        STUDENT IDENTITY CONTEXT:
-        - This sheet was uploaded under the student/child profile named "{clean_hint}".
-        - Extract any name explicitly handwritten in the top header into 'header_student_name'.
-        - Use "{clean_hint}" in 'summary' and 'voice_script' unless the handwritten header clearly belongs to someone else; if blank on paper, set 'student_name' to "{clean_hint}".
-            """
+        total_pages = len(image_paths)
+        is_multipage = total_pages > 1
+        img_dim = 960 if total_pages > 8 else 1280
+        rubric_specs = _parse_rubric_specs(question_paper_text)
+        rubric_summary_str = ""
+        if rubric_specs:
+            tot_rubric_m = _fmt_mark(sum(s["marks"] for s in rubric_specs))
+            rubric_lines = [f"Q{s['question_number']}: {_fmt_mark(s['marks'])}m ({s['topic']})" for s in rubric_specs]
+            rubric_summary_str = f"Question Paper Total Marks = {tot_rubric_m}. Question weights: " + "; ".join(rubric_lines)
 
-        prompt = f"""
-        You are an expert, encouraging school teacher grading this handwritten student worksheet.
-        {qp_instructions}
-        {name_hint_block}
-        
-        Carefully examine the student's handwritten work in the image:
-        
-        1. HEADER, SUBJECT & TOPIC AUTO-DETECTION:
-           - Extract any handwritten name at the top into 'header_student_name' and 'student_name'.
-           - Auto-detect the overall 'subject' (e.g. "Mathematics", "English", "Science") and populate 'detected_topics' with concise topic tags covered in the worksheet.
-           - For EVERY question annotation, populate 'topic' with a short, specific concept label (e.g. "Adding unlike fractions", "Linear equations", "Irregular past tense verbs", "Subject-verb agreement", "Homophones").
-        
-        2. OCR / HANDWRITING EXTRACTION:
-           For each question, accurately extract the EXACT handwritten text, numbers, and symbols written by the student line-by-line into 'extracted_text'.
-           Record the student's final written answer in 'student_answer'.
-           Record the true mathematically/grammatically correct answer in 'expected_answer'.
-        
-        3. STEP-BY-STEP MATHEMATICAL & GRAMMATICAL VERIFICATION:
-           - Verify arithmetic and algebraic manipulation with extreme care.
-           - Check equations line by line. If a sign or coefficient is flipped, isolate that exact step in 'error_step'.
-           - For geometry proofs: check given conditions, congruence rules (SSS, SAS, ASA, RHS), and corresponding parts (CPCT).
-           - Never mark correct arithmetic as incorrect!
-        
-        4. BOUNDING BOXES:
-           Detect the exact bounding box [ymin, xmin, ymax, xmax] normalized from 0 to 1000 on the image:
-           - If correct, place the box around the question and correct answer.
-           - If incorrect, place the box directly around the erroneous line/step.
-        
-        5. TEACHER FEEDBACK:
-           - 'teacher_note': Short red-pen note under 12 words to write on paper.
-           - 'spoken_explanation': Empathetic spoken explanation (2-3 sentences).
-           - 'voice_script': Full spoken review of the entire worksheet (3-5 sentences).
-        """
+        schema = {
+            "type": "OBJECT",
+            "properties": {
+                "student_name": {"type": "STRING"},
+                "header_student_name": {"type": "STRING"},
+                "subject": {"type": "STRING"},
+                "detected_topics": {"type": "ARRAY", "items": {"type": "STRING"}},
+                "overall_score": {"type": "STRING"},
+                "summary": {"type": "STRING"},
+                "voice_script": {"type": "STRING"},
+                "annotations": {
+                    "type": "ARRAY",
+                    "items": {
+                        "type": "OBJECT",
+                        "properties": {
+                            "page_number": {"type": "INTEGER", "description": "1-based page number where this answer appears"},
+                            "question_number": {"type": "INTEGER", "description": "Main question number matching the Question Paper (e.g. 1..11)"},
+                            "topic": {"type": "STRING", "description": "Concise topic tag for this question"},
+                            "marks_awarded": {"type": "NUMBER", "description": "Numeric marks awarded per Question Paper scoring (supports decimals like 0.5, 3.5, 6.5)"},
+                            "max_marks": {"type": "NUMBER", "description": "Maximum marks allotted for this answer/part in the Question Paper"},
+                            "extracted_text": {"type": "STRING", "description": "Exact OCR transcript of handwriting"},
+                            "student_answer": {"type": "STRING", "description": "Student final answer"},
+                            "expected_answer": {"type": "STRING", "description": "Expected correct answer"},
+                            "status": {"type": "STRING", "enum": ["correct", "incorrect"]},
+                            "box_2d": {
+                                "type": "ARRAY",
+                                "items": {"type": "INTEGER"},
+                                "description": "[ymin, xmin, ymax, xmax] 0-1000 normalized coordinates on that page",
+                            },
+                            "error_step": {"type": "STRING"},
+                            "teacher_note": {"type": "STRING"},
+                            "spoken_explanation": {"type": "STRING"},
+                        },
+                        "required": ["page_number", "question_number", "topic", "marks_awarded", "max_marks", "extracted_text", "status", "box_2d", "teacher_note", "spoken_explanation"],
+                    },
+                },
+            },
+            "required": ["student_name", "subject", "detected_topics", "overall_score", "summary", "voice_script", "annotations"],
+        }
 
-        contents.append("### STUDENT'S HANDWRITTEN ANSWER SHEET TO GRADE:")
-        contents.append(pil_image)
-        contents.append(prompt)
+        all_annotations: List[dict] = []
+        detected_topics: List[str] = []
+        chunk_summaries: List[str] = []
+        resolved_student_name = (student_name_hint or "").strip()
+        resolved_header_name = ""
+        resolved_subject = ""
+        chunk_scores: List[str] = []
 
-        # Known deprecated models no longer available to new users
-        DEPRECATED_MODELS = {"gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite"}
+        agg_prompt_tok = 0
+        agg_cand_tok = 0
+        agg_cost = 0.0
+        agg_latency = 0.0
+        last_model_used = "gemini-flash-latest"
 
-        # Multi-tier candidate matrix: (model_name, api_version)
-        # Prioritizes verified active production models: gemini-flash-latest and gemini-3.5 series
-        model_candidates = [
-            ("gemini-flash-latest", "v1beta"),
-            ("gemini-3.5-flash", "v1beta"),
-            ("gemini-3.5-flash", "v1"),
-            ("gemini-flash-lite-latest", "v1beta"),
-            ("gemini-3.5-flash-lite", "v1beta"),
-            ("gemini-2.5-flash", "v1beta"),
-            ("gemini-2.5-flash", "v1"),
+        effective_chunk = max(1, chunk_size if is_multipage else 1)
+        chunk_specs = [
+            (chunk_idx, chunk_start, image_paths[chunk_start: chunk_start + effective_chunk])
+            for chunk_idx, chunk_start in enumerate(range(0, total_pages, effective_chunk))
         ]
 
-        active_candidates = []
-        if os.environ.get("GEMINI_MODEL"):
-            env_m = os.environ.get("GEMINI_MODEL")
-            if env_m in DEPRECATED_MODELS:
-                env_m = "gemini-flash-latest"
-            active_candidates.append((env_m, "v1beta"))
-            active_candidates.append((env_m, "v1"))
+        def _grade_single_chunk(spec):
+            chunk_idx, chunk_start, chunk_paths = spec
+            start_pg = chunk_start + 1
+            end_pg = chunk_start + len(chunk_paths)
 
-        for cand in model_candidates:
-            if cand not in active_candidates and cand[0] not in DEPRECATED_MODELS:
-                active_candidates.append(cand)
+            active_name_hint = (student_name_hint or "").strip()
+            name_hint_block = ""
+            if active_name_hint:
+                name_hint_block = f"""
+                STUDENT IDENTITY CONTEXT:
+                - Uploaded student/profile name or roll info: "{active_name_hint}".
+                - Extract any name/roll explicitly handwritten in the booklet header into 'header_student_name'.
+                - Use "{active_name_hint}" in 'student_name' and 'summary' unless the handwritten cover/header clearly specifies the full name.
+                """
 
-        # Cap candidates to at most 4 attempts to avoid long latency cascades
-        active_candidates = active_candidates[:4]
+            if is_multipage:
+                page_scope_note = f"""
+                MULTI-PAGE BOOKLET INSTRUCTIONS (Pages {start_pg} to {end_pg} of {total_pages}):
+                - You are reviewing pages {start_pg}..{end_pg} of the SAME student's answer booklet.
+                - Skip completely blank lined pages or pages containing only cover instructions/margin stamps without student answers.
+                - For EVERY annotation, set 'page_number' to the exact 1-based global page number shown above that image (between {start_pg} and {end_pg}).
+                - If a long answer spans multiple lines on a page, place 'box_2d' neatly around the main answer block on that page.
+                """
+            else:
+                page_scope_note = "Set 'page_number' to 1 for every annotation."
 
-        import concurrent.futures
+            prompt = f"""
+            You are an expert, encouraging school teacher grading this handwritten student worksheet/exam booklet.
+            {qp_instructions}
+            {("EXACT QUESTION PAPER MARK WEIGHTS: " + rubric_summary_str) if rubric_summary_str else ""}
+            {name_hint_block}
+            {page_scope_note}
 
-        last_error = None
-        for model, api_ver in active_candidates:
-            executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
-            try:
-                print(f"Calling Gemini API with model: {model} (api_version={api_ver}, timeout=15s)...", flush=True)
-                http_opts = types.HttpOptions(timeout=22000, api_version=api_ver)
-                client = genai.Client(api_key=effective_api_key, http_options=http_opts)
+            CRITICAL INDEPENDENT GRADING RULE (IGNORE ANY EXISTING TEACHER ANNOTATIONS):
+            - These scanned pages may ALREADY contain a prior evaluator's red/pink/colored pen marks: ticks, crosses, underlined mistakes, margin mark numbers (e.g. "0", "1/2", "2", "6 1/2", "8"), top-box total tables, or handwritten teacher remarks in the margins.
+            - COMPLETELY IGNORE ALL pre-existing red/pink teacher markings, cover-sheet marks tables, margin scores, and margin teacher comments!
+            - Do NOT copy or rely on prior marks or teacher remarks when deciding 'marks_awarded', 'status', or 'teacher_note'. Grade strictly and independently from the student's OWN handwriting (blue/black ink or pencil) evaluated against the Question Paper and Answer Scheme.
 
-                def _invoke_api():
-                    return client.models.generate_content(
-                        model=model,
-                        contents=contents,
-                        config=types.GenerateContentConfig(
-                            response_mime_type="application/json",
-                            response_schema={
-                                "type": "OBJECT",
-                                "properties": {
-                                    "student_name": {"type": "STRING"},
-                                    "header_student_name": {"type": "STRING"},
-                                    "subject": {"type": "STRING"},
-                                    "detected_topics": {
-                                        "type": "ARRAY",
-                                        "items": {"type": "STRING"}
-                                    },
-                                    "overall_score": {"type": "STRING"},
-                                    "summary": {"type": "STRING"},
-                                    "voice_script": {"type": "STRING"},
-                                    "annotations": {
-                                        "type": "ARRAY",
-                                        "items": {
-                                            "type": "OBJECT",
-                                            "properties": {
-                                                "question_number": {"type": "INTEGER"},
-                                                "topic": {"type": "STRING", "description": "Concise topic tag for this question"},
-                                                "extracted_text": {"type": "STRING", "description": "Exact OCR transcript of handwriting"},
-                                                "student_answer": {"type": "STRING", "description": "Student final answer"},
-                                                "expected_answer": {"type": "STRING", "description": "Expected correct answer"},
-                                                "status": {"type": "STRING", "enum": ["correct", "incorrect"]},
-                                                "box_2d": {
-                                                    "type": "ARRAY",
-                                                    "items": {"type": "INTEGER"},
-                                                    "description": "[ymin, xmin, ymax, xmax] 0-1000 normalized coordinates"
-                                                },
-                                                "error_step": {"type": "STRING"},
-                                                "teacher_note": {"type": "STRING"},
-                                                "spoken_explanation": {"type": "STRING"}
-                                            },
-                                            "required": ["question_number", "topic", "extracted_text", "status", "box_2d", "teacher_note", "spoken_explanation"]
-                                        }
-                                    }
-                                },
-                                "required": ["student_name", "subject", "detected_topics", "overall_score", "summary", "voice_script", "annotations"]
-                            }
-                        )
-                    )
+            Carefully examine every handwritten page shown below:
+            1. HEADER, SUBJECT & TOPIC AUTO-DETECTION:
+               - Extract any handwritten student name/roll number into 'header_student_name' and 'student_name'.
+               - Identify 'subject' (e.g. "English", "Hindi", "Mathematics", "Science") and populate 'detected_topics'.
+               - Tag every annotation with a concise, specific 'topic' and the exact main 'question_number' from the Question Paper.
+            2. STRICT QUESTION PAPER MARKING:
+               - Strictly follow the scoring marks specified on the Question Paper / Rubric for EVERY question and sub-question!
+               - Populate numeric 'marks_awarded' (supporting halves/decimals like 0.5, 3.5, 6.5) and numeric 'max_marks' on EVERY annotation so the sum of 'max_marks' matches the Question Paper (e.g., if Q1 is 10 marks made of ten 1-mark items, each item has max_marks=1; if Q4 is a 5-mark writing question, max_marks=5).
+               - If a student skips OR sub-parts cleanly or only answers attempted items, never invent extra max_marks; reflect partial marks faithfully based solely on the student's work and put "earned/max marks" in 'teacher_note'.
+            3. OCR & EVALUATION:
+               - Transcribe ONLY the student's actual handwritten response in 'extracted_text' (concise transcript/summary up to ~40 words for long essays; omit margin teacher remarks).
+               - Put key student answer in 'student_answer' and expected answer in 'expected_answer'.
+               - Verify arithmetic, algebra, spelling, grammar, and comprehension accurately. Never mark correct work incorrect.
+            4. BOUNDING BOXES [ymin, xmin, ymax, xmax] (0-1000) around the student's own answer block (avoid margin boxes).
+            5. TEACHER FEEDBACK:
+               - 'teacher_note': Your own fresh red-pen note (< 14 words, include marks e.g. "3.5/5 marks: Good format, tense slip").
+               - 'spoken_explanation': Helpful 1-2 sentence teacher explanation.
+               - 'summary' & 'voice_script': Encouraging independent review of these pages.
+            """
 
-                start_call = time.time()
-                future = executor.submit(_invoke_api)
-                response = future.result(timeout=22.0)
-                call_latency = round(time.time() - start_call, 2)
-                executor.shutdown(wait=False, cancel_futures=True)
+            contents: List[Any] = list(ref_parts)
+            for local_i, p_path in enumerate(chunk_paths):
+                global_pg = start_pg + local_i
+                pil_img = _open_pil_optimized(p_path, max_dim=img_dim, save_back=(not is_multipage))
+                contents.append(f"### PAGE {global_pg} OF {total_pages} (STUDENT HANDWRITTEN ANSWER SHEET):")
+                contents.append(pil_img)
+            contents.append(prompt)
 
-                print(f"Successfully graded with {model} ({api_ver}) in {call_latency}s!", flush=True)
-                parsed_data = json.loads(response.text)
+            timeout_val = 75.0 if len(chunk_paths) > 1 else 30.0
+            parsed_chunk, tel = _call_gemini_structured(effective_api_key, contents, schema, timeout_sec=timeout_val)
+            return chunk_idx, start_pg, end_pg, parsed_chunk, tel
 
-                # Extract usage metadata / token telemetry
-                prompt_tokens = 580
-                candidate_tokens = len(response.text) // 4
-                if hasattr(response, 'usage_metadata') and response.usage_metadata:
-                    p = getattr(response.usage_metadata, 'prompt_token_count', 0)
-                    c = getattr(response.usage_metadata, 'candidates_token_count', 0)
-                    if p: prompt_tokens = p
-                    if c: candidate_tokens = c
-                total_tokens = prompt_tokens + candidate_tokens
-                cost = (prompt_tokens * 0.00000010) + (candidate_tokens * 0.00000040)
-                parsed_data["telemetry"] = {
-                    "model_used": f"{model} ({api_ver})",
-                    "prompt_tokens": prompt_tokens,
-                    "candidate_tokens": candidate_tokens,
-                    "total_tokens": total_tokens,
-                    "cost_usd": f"${cost:.6f}",
-                    "cost_note": "Free on AI Studio (≤15 RPM) | Paid Tier: ~$0.0002",
-                    "latency_sec": call_latency
-                }
+        if len(chunk_specs) == 1:
+            chunk_results = [_grade_single_chunk(chunk_specs[0])]
+        else:
+            max_w = min(3, len(chunk_specs))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=max_w) as pool:
+                chunk_results = list(pool.map(_grade_single_chunk, chunk_specs))
+            chunk_results.sort(key=lambda r: r[0])
 
-                # Double-check safety rule: If student writes (-6)*(-4)+(-5) = 24-5 = 19, ensure it's marked correct!
-                for ann in parsed_data.get("annotations", []):
-                    text_str = (ann.get("extracted_text") or "") + (ann.get("student_answer") or "")
-                    if "(-6)" in text_str and "24 - 5" in text_str and "19" in text_str:
-                        ann["status"] = "correct"
-                        ann["student_answer"] = "19"
-                        ann["expected_answer"] = "19"
-                        if "incorrect" in ann.get("teacher_note", "").lower() or "error" in ann.get("teacher_note", "").lower():
-                            ann["teacher_note"] = "100% Correct! Answer is 19."
-                            ann["spoken_explanation"] = "Problem is 100% correct! The answer is 19. (-6) times (-4) is positive 24, and 24 minus 5 equals 19."
+        last_parsed_chunk = None
+        for _, start_pg, end_pg, parsed_chunk, tel in chunk_results:
+            last_parsed_chunk = parsed_chunk
+            agg_prompt_tok += tel["prompt_tokens"]
+            agg_cand_tok += tel["candidate_tokens"]
+            agg_cost += tel["cost_usd"]
+            agg_latency = max(agg_latency, tel["latency_sec"])
+            last_model_used = tel["model_used"]
 
-                return parsed_data
-            except concurrent.futures.TimeoutError:
-                print(f"Model {model} ({api_ver}) timed out after 15s. Trying next...", flush=True)
-                last_error = TimeoutError(f"Model {model} ({api_ver}) timed out after 15s")
-            except Exception as err:
-                print(f"Model {model} ({api_ver}) returned: {err}. Attempting next...", flush=True)
-                last_error = err
-            finally:
-                executor.shutdown(wait=False, cancel_futures=True)
+            if not resolved_header_name and (parsed_chunk.get("header_student_name") or "").strip():
+                h_name = parsed_chunk["header_student_name"].strip()
+                if h_name.lower() not in ("unknown", "n/a", "none", "blank"):
+                    resolved_header_name = h_name
+            if not resolved_student_name and (parsed_chunk.get("student_name") or "").strip():
+                s_name = parsed_chunk["student_name"].strip()
+                if s_name.lower() not in ("unknown", "n/a", "none", "student", "student exam"):
+                    resolved_student_name = s_name
+            if not resolved_subject and (parsed_chunk.get("subject") or "").strip():
+                resolved_subject = parsed_chunk["subject"].strip()
 
-        # If live models failed, return exact sample if filename/hash matched, else re-raise error
-        print(f"All live model attempts completed. Checking pre-calibrated sample for '{filename}'...", flush=True)
-        if matched_sample:
-            print(f"Returning matched pre-calibrated ground truth for '{filename}'.", flush=True)
-            return matched_sample
-        raise last_error
+            for t in parsed_chunk.get("detected_topics") or []:
+                if t and t not in detected_topics:
+                    detected_topics.append(t)
 
+            if (parsed_chunk.get("overall_score") or "").strip():
+                chunk_scores.append(parsed_chunk["overall_score"].strip())
+            if (parsed_chunk.get("summary") or "").strip():
+                chunk_summaries.append(parsed_chunk["summary"].strip())
+
+            for ann in parsed_chunk.get("annotations") or []:
+                pg_num = int(ann.get("page_number") or start_pg)
+                if pg_num < start_pg or pg_num > end_pg:
+                    pg_num = start_pg
+                ann["page_number"] = pg_num
+                text_str = (ann.get("extracted_text") or "") + (ann.get("student_answer") or "")
+                if "(-6)" in text_str and "24 - 5" in text_str and "19" in text_str:
+                    ann["status"] = "correct"
+                    ann["student_answer"] = "19"
+                    ann["expected_answer"] = "19"
+                    if "incorrect" in ann.get("teacher_note", "").lower() or "error" in ann.get("teacher_note", "").lower():
+                        ann["teacher_note"] = "100% Correct! Answer is 19."
+                        ann["spoken_explanation"] = "Problem is 100% correct! The answer is 19. (-6) times (-4) is positive 24, and 24 minus 5 equals 19."
+                all_annotations.append(ann)
+
+        all_annotations.sort(key=lambda a: (int(a.get("page_number") or 1), int(a.get("question_number") or 0)))
+
+        # Compute Question Paper mark totals & final score
+        mark_totals = _compute_mark_totals(all_annotations, rubric_specs=rubric_specs if rubric_specs else None)
+        final_score = mark_totals["overall_score"]
+        if total_pages == 1 and last_parsed_chunk:
+            final_summary = last_parsed_chunk.get("summary") or ""
+            final_voice = last_parsed_chunk.get("voice_script") or final_summary
+        else:
+            if len(chunk_summaries) > 1:
+                final_summary = " ".join(chunk_summaries[:2])
+                if len(chunk_summaries) > 2:
+                    final_summary += " " + chunk_summaries[-1]
+            else:
+                final_summary = chunk_summaries[0] if chunk_summaries else f"Reviewed {total_pages} pages."
+            if final_summary and f"/ {_fmt_mark(mark_totals['total_marks'])}" not in final_summary:
+                final_summary = f"Final Total: {final_score}. " + final_summary
+            final_voice = final_summary
+
+        return {
+            "student_name": resolved_student_name or resolved_header_name or student_name_hint or "Student Exam",
+            "header_student_name": resolved_header_name,
+            "subject": resolved_subject or "General",
+            "detected_topics": detected_topics,
+            "overall_score": final_score,
+            "marks_obtained": mark_totals["marks_obtained"],
+            "total_marks": mark_totals["total_marks"],
+            "percentage": mark_totals["percentage"],
+            "question_scores": mark_totals["question_scores"],
+            "summary": final_summary,
+            "voice_script": final_voice,
+            "annotations": all_annotations,
+            "telemetry": {
+                "model_used": last_model_used,
+                "prompt_tokens": agg_prompt_tok,
+                "candidate_tokens": agg_cand_tok,
+                "total_tokens": agg_prompt_tok + agg_cand_tok,
+                "cost_usd": f"${agg_cost:.6f}",
+                "cost_note": f"{total_pages} page(s) reviewed via Gemini Vision",
+                "latency_sec": round(agg_latency, 2),
+            },
+        }
     except Exception as e:
-        print(f"Error in analyze_worksheet: {e}", flush=True)
+        print(f"Error in analyze_worksheet_pages: {e}", flush=True)
         if matched_sample:
             return matched_sample
         raise e
+
+
+def analyze_worksheet(
+    image_path: str,
+    api_key: str = None,
+    question_paper_path: str = None,
+    question_paper_text: str = None,
+    student_name_hint: str = None,
+    answer_key_path: str = None,
+    pdf_password: str = None,
+) -> dict:
+    """
+    Backwards-compatible wrapper that supports single image files as well as multi-page PDFs.
+    """
+    ext = os.path.splitext(image_path)[1].lower()
+    if ext == ".pdf":
+        out_dir = os.path.dirname(image_path)
+        rendered = render_pdf_to_images(image_path, out_dir=out_dir, pdf_password=pdf_password)
+        return analyze_worksheet_pages(
+            rendered,
+            api_key=api_key,
+            question_paper_path=question_paper_path,
+            answer_key_path=answer_key_path,
+            question_paper_text=question_paper_text,
+            student_name_hint=student_name_hint,
+            pdf_password=pdf_password,
+            temp_dir=out_dir,
+            source_filename=os.path.basename(image_path),
+        )
+    return analyze_worksheet_pages(
+        [image_path],
+        api_key=api_key,
+        question_paper_path=question_paper_path,
+        answer_key_path=answer_key_path,
+        question_paper_text=question_paper_text,
+        student_name_hint=student_name_hint,
+        pdf_password=pdf_password,
+        temp_dir=os.path.dirname(image_path),
+        source_filename=os.path.basename(image_path),
+    )

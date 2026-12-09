@@ -410,6 +410,7 @@
 
   async function compressImageToDataUrl(file, maxWidth, quality) {
     if (!file) return '';
+    if (/\.pdf$/i.test(file.name || '') || (file.type && file.type.indexOf('image/') !== 0)) return '';
     return new Promise(function (resolve) {
       try {
         var reader = new FileReader();
@@ -458,6 +459,10 @@
       student_name: submission.student_name || 'Student',
       subject: submission.subject || '',
       overall_score: submission.overall_score || '',
+      marks_obtained: submission.marks_obtained != null ? submission.marks_obtained : null,
+      total_marks: submission.total_marks != null ? submission.total_marks : null,
+      percentage: submission.percentage != null ? submission.percentage : null,
+      question_scores: submission.question_scores || [],
       summary: submission.summary || '',
       voice_script: submission.voice_script || '',
       voice_script_hi: submission.voice_script_hi || '',

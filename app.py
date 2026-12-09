@@ -6,6 +6,7 @@ import json
 import secrets
 import string
 import smtplib
+import threading
 from datetime import datetime, timezone
 from email.message import EmailMessage
 import requests
@@ -13,6 +14,7 @@ import urllib.parse
 import base64
 from typing import Optional, List, Dict, Any
 from fastapi import FastAPI, File, UploadFile, Form, HTTPException, Request, Depends
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel
@@ -57,8 +59,49 @@ os.makedirs(AUDIO_DIR, exist_ok=True)
 
 # Mount static asset folders
 app.mount("/test_sheets", StaticFiles(directory=TEST_SHEETS_DIR), name="test_sheets")
-app.mount("/uploads", StaticFiles(directory=UPLOADS_DIR), name="uploads")
 app.mount("/audio", StaticFiles(directory=AUDIO_DIR), name="audio")
+
+
+def _persist_upload_to_gcs(local_path: str) -> None:
+    """Best-effort background upload to Cloud Storage so rendered sheets survive Cloud Run restarts."""
+    bucket = firebase_auth.get_storage_bucket()
+    if not bucket or not local_path or not os.path.exists(local_path):
+        return
+    rel_name = os.path.basename(local_path)
+
+    def _upload():
+        try:
+            blob = bucket.blob(f"uploads/{rel_name}")
+            blob.upload_from_filename(local_path)
+        except Exception as exc:
+            print(f"Notice: GCS upload skipped for {rel_name}: {exc}", flush=True)
+
+    threading.Thread(target=_upload, daemon=True).start()
+
+
+@app.get("/uploads/{filename:path}")
+async def serve_uploaded_file(filename: str):
+    """Serves uploaded/rendered sheet images from local cache, falling back to Cloud Storage on Cloud Run."""
+    safe_rel = (filename or "").lstrip("/\\")
+    target = os.path.realpath(os.path.join(UPLOADS_DIR, safe_rel))
+    uploads_root = os.path.realpath(UPLOADS_DIR)
+    if not target.startswith(uploads_root + os.sep) or not safe_rel:
+        raise HTTPException(status_code=400, detail="Invalid upload path.")
+
+    if not os.path.isfile(target):
+        bucket = firebase_auth.get_storage_bucket()
+        if bucket:
+            try:
+                blob = bucket.blob(f"uploads/{safe_rel.replace(os.sep, '/')}")
+                if blob.exists():
+                    os.makedirs(os.path.dirname(target), exist_ok=True)
+                    blob.download_to_filename(target)
+            except Exception as exc:
+                print(f"Notice: GCS fetch failed for {safe_rel}: {exc}", flush=True)
+
+    if not os.path.isfile(target):
+        raise HTTPException(status_code=404, detail="Uploaded sheet image not found.")
+    return FileResponse(target)
 
 def load_env_file(dotenv_path=None):
     """Safely loads environment variables from .env if present without external dependencies"""
@@ -470,13 +513,70 @@ def get_sample_sheets():
         }
     ]
 
+@app.post("/api/parse-question-paper")
+async def parse_question_paper_endpoint(
+    question_paper: UploadFile = File(...),
+    answer_key: Optional[UploadFile] = File(None),
+    pdf_password: Optional[str] = Form(None),
+    api_key: Optional[str] = Form(None),
+    user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
+):
+    """
+    Extracts structured assessment details (title, subject, total_marks, and numbered
+    questions with marks and topics) from a Question Paper (.pdf/.docx/image) and
+    optional Answer Scheme/Blueprint to auto-populate the Teacher Assessment panel.
+    """
+    if not isinstance(pdf_password, str):
+        pdf_password = None
+    if not isinstance(api_key, str):
+        api_key = None
+
+    qp_ext = os.path.splitext(question_paper.filename or "qp.pdf")[1] or ".pdf"
+    saved_qp_name = f"qp_{uuid.uuid4()}{qp_ext}"
+    saved_qp_path = os.path.join(UPLOADS_DIR, saved_qp_name)
+    with open(saved_qp_path, "wb") as buf:
+        shutil.copyfileobj(question_paper.file, buf)
+
+    saved_ak_path = None
+    ak_filename = None
+    if answer_key and hasattr(answer_key, "filename") and answer_key.filename:
+        ak_ext = os.path.splitext(answer_key.filename)[1] or ".pdf"
+        saved_ak_name = f"ak_{uuid.uuid4()}{ak_ext}"
+        saved_ak_path = os.path.join(UPLOADS_DIR, saved_ak_name)
+        with open(saved_ak_path, "wb") as buf:
+            shutil.copyfileobj(answer_key.file, buf)
+        ak_filename = answer_key.filename
+
+    effective_key = api_key or os.environ.get("GEMINI_API_KEY")
+    try:
+        parsed = grader.parse_question_paper(
+            saved_qp_path,
+            api_key=effective_key,
+            answer_key_path=saved_ak_path,
+            pdf_password=pdf_password,
+            temp_dir=UPLOADS_DIR,
+        )
+        parsed["question_paper_filename"] = question_paper.filename
+        parsed["question_paper_url"] = f"/uploads/{saved_qp_name}"
+        if ak_filename:
+            parsed["answer_key_filename"] = ak_filename
+        return parsed
+    except grader.PDFPasswordError as pwd_err:
+        msg = re.sub(r"'(?:qp|ak)_[0-9a-f-]+\.pdf'", f"'{question_paper.filename or 'Uploaded PDF'}'", str(pwd_err))
+        raise HTTPException(status_code=422, detail=msg)
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Could not parse question paper: {str(e)[:320]}")
+
+
 @app.post("/api/grade")
 async def grade_worksheet(
     sample_id: Optional[str] = Form(None),
     file: Optional[UploadFile] = File(None),
     files: Optional[List[UploadFile]] = File(None),
     question_paper: Optional[UploadFile] = File(None),
+    answer_key: Optional[UploadFile] = File(None),
     question_paper_text: Optional[str] = Form(None),
+    pdf_password: Optional[str] = Form(None),
     api_key: Optional[str] = Form(None),
     force_regrade: Optional[bool] = Form(False),
     portal: Optional[str] = Form(None),
@@ -484,9 +584,9 @@ async def grade_worksheet(
     user: Optional[Dict[str, Any]] = Depends(firebase_auth.get_optional_user),
 ):
     """
-    Grades a handwritten worksheet or multi-page exam:
-    Accepts single or multiple image uploads or pre-loaded sample sheets.
-    Optionally accepts a Question Paper / Rubric (PDF or Image or text) for grounded grading.
+    Grades a handwritten worksheet or multi-page PDF/photo exam:
+    Accepts PDF booklets, single or multiple image uploads, or pre-loaded sample sheets.
+    Optionally accepts a Question Paper & Answer Scheme (.pdf/.docx/Image/text) for grounded grading.
     Returns structured page-by-page annotations and spoken feedback.
     """
     # Normalize FastAPI Form/File wrapper defaults when called programmatically
@@ -498,6 +598,8 @@ async def grade_worksheet(
         api_key = None
     if not isinstance(question_paper_text, str):
         question_paper_text = None
+    if not isinstance(pdf_password, str):
+        pdf_password = None
     if not isinstance(portal, str):
         portal = None
     if not isinstance(student_name_hint, str):
@@ -549,7 +651,7 @@ async def grade_worksheet(
                     result["quota_limit"] = PARENT_MONTHLY_LIMIT
             return result
 
-    # 2. Handle Optional Question Paper Upload
+    # 2. Handle Optional Question Paper & Answer Scheme Upload
     saved_qp_path = None
     qp_filename = None
     if question_paper and hasattr(question_paper, "filename") and question_paper.filename:
@@ -559,9 +661,20 @@ async def grade_worksheet(
         with open(saved_qp_path, "wb") as buffer:
             shutil.copyfileobj(question_paper.file, buffer)
         qp_filename = question_paper.filename
-        print(f"📄 Saved uploaded Question Paper to {saved_qp_filename} ({qp_filename})", flush=True)
+        print(f"Saved uploaded Question Paper to {saved_qp_filename} ({qp_filename})", flush=True)
 
-    # 3. Gather All Uploaded Files (Single or Multi-Image)
+    saved_ak_path = None
+    ak_filename = None
+    if answer_key and hasattr(answer_key, "filename") and answer_key.filename:
+        ak_ext = os.path.splitext(answer_key.filename)[1] or ".pdf"
+        saved_ak_filename = f"ak_{uuid.uuid4()}{ak_ext}"
+        saved_ak_path = os.path.join(UPLOADS_DIR, saved_ak_filename)
+        with open(saved_ak_path, "wb") as buffer:
+            shutil.copyfileobj(answer_key.file, buffer)
+        ak_filename = answer_key.filename
+        print(f"Saved uploaded Answer Key to {saved_ak_filename} ({ak_filename})", flush=True)
+
+    # 3. Gather All Uploaded Files (PDF Booklets, Single or Multi-Image)
     uploaded_files = []
     if files and isinstance(files, (list, tuple)):
         uploaded_files.extend([f for f in files if f and hasattr(f, "filename") and f.filename])
@@ -571,86 +684,175 @@ async def grade_worksheet(
         uploaded_files.append(file)
 
     if not uploaded_files and not sample_id:
-        raise HTTPException(status_code=400, detail="Please upload one or more worksheet images, or select an assignment from the binder.")
+        raise HTTPException(status_code=400, detail="Please upload a PDF booklet or worksheet image(s), or select an assignment from the binder.")
 
     try:
+        effective_key = api_key or os.environ.get("GEMINI_API_KEY")
         pages = []
         all_annotations = []
         total_questions = 0
         total_correct = 0
 
-        # Process each uploaded image page
-        for page_idx, upload in enumerate(uploaded_files, start=1):
-            file_ext = os.path.splitext(upload.filename)[1] or ".png"
-            saved_filename = f"{uuid.uuid4()}{file_ext}"
-            saved_path = os.path.join(UPLOADS_DIR, saved_filename)
-            with open(saved_path, "wb") as buffer:
-                shutil.copyfileobj(upload.file, buffer)
-            page_image_url = f"/uploads/{saved_filename}"
+        known_sample_map = {
+            "roll37_page1": "roll37_page1.jpg",
+            "roll37_page2": "roll37_page2.jpg",
+            "roll37_page3": "roll37_page3.jpg",
+            "roll37_page4": "roll37_page4.jpg",
+            "d668e979": "roll37_page1.jpg",
+            "583da8ad": "roll37_page2.jpg",
+            "ae73d8ae": "roll37_page3.jpg",
+            "819af52f": "roll37_page4.jpg",
+            "user_math": "user_math_photo.jpg",
+        }
 
-            orig_fn = (upload.filename or "").lower()
-            effective_key = api_key or os.environ.get("GEMINI_API_KEY")
+        has_pdf_upload = any((os.path.splitext(u.filename or "")[1].lower() == ".pdf") for u in uploaded_files)
 
-            # Check if this file is a known sample sheet uploaded for testing without API key
-            known_sample_map = {
-                "roll37_page1": "roll37_page1.jpg",
-                "roll37_page2": "roll37_page2.jpg",
-                "roll37_page3": "roll37_page3.jpg",
-                "roll37_page4": "roll37_page4.jpg",
-                "d668e979": "roll37_page1.jpg",
-                "583da8ad": "roll37_page2.jpg",
-                "ae73d8ae": "roll37_page3.jpg",
-                "819af52f": "roll37_page4.jpg",
-                "user_math": "user_math_photo.jpg"
-            }
-            matched_sample_key = None
-            for pattern, sample_key in known_sample_map.items():
-                if pattern in orig_fn:
-                    matched_sample_key = sample_key
-                    break
+        if has_pdf_upload:
+            # Expand all uploaded PDFs/images into ordered JPEG page files and grade together in multi-page chunks
+            page_disk_paths: List[str] = []
+            page_public_urls: List[str] = []
+            first_orig_fn = uploaded_files[0].filename if uploaded_files else "sheet.pdf"
 
-            if not effective_key and matched_sample_key and matched_sample_key in grader.MOCK_SAMPLES:
-                page_data = dict(grader.MOCK_SAMPLES[matched_sample_key])
-            else:
-                page_data = grader.analyze_worksheet(
-                    saved_path,
-                    api_key=effective_key,
-                    question_paper_path=saved_qp_path,
-                    question_paper_text=question_paper_text,
-                    student_name_hint=student_name_hint,
-                )
+            for upload in uploaded_files:
+                file_ext = os.path.splitext(upload.filename or "sheet")[1].lower() or ".png"
+                saved_filename = f"{uuid.uuid4()}{file_ext}"
+                saved_path = os.path.join(UPLOADS_DIR, saved_filename)
+                with open(saved_path, "wb") as buffer:
+                    shutil.copyfileobj(upload.file, buffer)
 
-            # Tag annotations with page_number
-            page_anns = []
+                if file_ext == ".pdf":
+                    rendered_paths = grader.render_pdf_to_images(
+                        saved_path,
+                        out_dir=UPLOADS_DIR,
+                        prefix=f"pg_{uuid.uuid4().hex[:10]}",
+                        max_dim=1280,
+                        max_pages=35,
+                        pdf_password=pdf_password,
+                    )
+                    for r_path in rendered_paths:
+                        page_disk_paths.append(r_path)
+                        page_public_urls.append(f"/uploads/{os.path.basename(r_path)}")
+                        _persist_upload_to_gcs(r_path)
+                else:
+                    page_disk_paths.append(saved_path)
+                    page_public_urls.append(f"/uploads/{saved_filename}")
+                    _persist_upload_to_gcs(saved_path)
+
+            page_data = grader.analyze_worksheet_pages(
+                page_disk_paths,
+                api_key=effective_key,
+                question_paper_path=saved_qp_path,
+                answer_key_path=saved_ak_path,
+                question_paper_text=question_paper_text,
+                student_name_hint=student_name_hint,
+                pdf_password=pdf_password,
+                temp_dir=UPLOADS_DIR,
+                source_filename=first_orig_fn,
+            )
+
+            anns_by_page: Dict[int, List[dict]] = {idx: [] for idx in range(1, len(page_disk_paths) + 1)}
             for ann in page_data.get("annotations", []):
                 ann_copy = dict(ann)
-                ann_copy["page_number"] = page_idx
-                page_anns.append(ann_copy)
+                pg = int(ann_copy.get("page_number") or 1)
+                if pg < 1 or pg > len(page_disk_paths):
+                    pg = 1
+                ann_copy["page_number"] = pg
+                anns_by_page[pg].append(ann_copy)
                 all_annotations.append(ann_copy)
                 total_questions += 1
-                if ann_copy.get("status") == "correct":
+                if str(ann_copy.get("status", "")).lower() == "correct":
                     total_correct += 1
 
-            pages.append({
-                "page_number": page_idx,
-                "title": f"Page {page_idx}",
-                "image_url": page_image_url,
-                "annotations": page_anns
-            })
+            for idx, pub_url in enumerate(page_public_urls, start=1):
+                pages.append({
+                    "page_number": idx,
+                    "title": f"Page {idx}",
+                    "image_url": pub_url,
+                    "annotations": anns_by_page.get(idx, []),
+                })
+        else:
+            # Original fast path for single/multiple image uploads
+            page_data = {}
+            for page_idx, upload in enumerate(uploaded_files, start=1):
+                file_ext = os.path.splitext(upload.filename)[1] or ".png"
+                saved_filename = f"{uuid.uuid4()}{file_ext}"
+                saved_path = os.path.join(UPLOADS_DIR, saved_filename)
+                with open(saved_path, "wb") as buffer:
+                    shutil.copyfileobj(upload.file, buffer)
+                _persist_upload_to_gcs(saved_path)
+                page_image_url = f"/uploads/{saved_filename}"
 
-        # Calculate combined multi-page score (preserve explicit non-graded statuses like API Key Needed)
-        if total_questions == 0 and page_data.get("overall_score"):
+                orig_fn = (upload.filename or "").lower()
+                matched_sample_key = None
+                for pattern, sample_key in known_sample_map.items():
+                    if pattern in orig_fn:
+                        matched_sample_key = sample_key
+                        break
+
+                if not effective_key and matched_sample_key and matched_sample_key in grader.MOCK_SAMPLES:
+                    page_data = dict(grader.MOCK_SAMPLES[matched_sample_key])
+                else:
+                    page_data = grader.analyze_worksheet(
+                        saved_path,
+                        api_key=effective_key,
+                        question_paper_path=saved_qp_path,
+                        answer_key_path=saved_ak_path,
+                        question_paper_text=question_paper_text,
+                        student_name_hint=student_name_hint,
+                        pdf_password=pdf_password,
+                    )
+
+                page_anns = []
+                for ann in page_data.get("annotations", []):
+                    ann_copy = dict(ann)
+                    ann_copy["page_number"] = page_idx
+                    page_anns.append(ann_copy)
+                    all_annotations.append(ann_copy)
+                    total_questions += 1
+                    if ann_copy.get("status") == "correct":
+                        total_correct += 1
+
+                pages.append({
+                    "page_number": page_idx,
+                    "title": f"Page {page_idx}",
+                    "image_url": page_image_url,
+                    "annotations": page_anns
+                })
+
+        # Calculate combined mark-weighted score (preserve explicit non-graded statuses like API Key Needed)
+        if page_data.get("overall_score") == "API Key Needed" or (total_questions == 0 and page_data.get("overall_score")):
             overall_score_str = page_data["overall_score"]
+            marks_obtained = page_data.get("marks_obtained", 0)
+            total_marks = page_data.get("total_marks", 0)
+            percentage = page_data.get("percentage", 0)
+            question_scores = page_data.get("question_scores") or []
+        elif has_pdf_upload or page_data.get("question_scores"):
+            rubric_specs = grader._parse_rubric_specs(question_paper_text)
+            if page_data.get("question_scores") and has_pdf_upload:
+                overall_score_str = page_data.get("overall_score") or "Reviewed"
+                marks_obtained = page_data.get("marks_obtained", 0)
+                total_marks = page_data.get("total_marks", 0)
+                percentage = page_data.get("percentage", 0)
+                question_scores = page_data.get("question_scores") or []
+            else:
+                mt = grader._compute_mark_totals(all_annotations, rubric_specs=rubric_specs if rubric_specs else None)
+                overall_score_str = mt["overall_score"]
+                marks_obtained = mt["marks_obtained"]
+                total_marks = mt["total_marks"]
+                percentage = mt["percentage"]
+                question_scores = mt["question_scores"]
         else:
             score_pct = int(round((total_correct / max(total_questions, 1)) * 100))
             overall_score_str = f"{total_correct} / {total_questions} ({score_pct}%)"
-            verdict = "EXCELLENT" if score_pct >= 80 else ("NEEDS REVISION" if score_pct < 60 else "GOOD EFFORT")
+            marks_obtained = total_correct
+            total_marks = total_questions
+            percentage = score_pct
+            question_scores = []
 
         summary = (
-            f"Multi-page exam evaluated across {len(pages)} page{'s' if len(pages) > 1 else ''}. "
-            f"Overall Score: {overall_score_str}."
+            f"Final Total: {overall_score_str} across {len(pages)} page{'s' if len(pages) > 1 else ''}."
         )
-        if len(pages) == 1 and "summary" in page_data:
+        if (len(pages) == 1 or has_pdf_upload) and (page_data.get("summary") or "").strip():
             summary = page_data["summary"]
 
         detected_topics: List[str] = []
@@ -667,18 +869,22 @@ async def grade_worksheet(
                 detected_topics.append(t_clean)
 
         result = {
-            "student_name": page_data.get("student_name", "Student"),
+            "student_name": page_data.get("student_name", student_name_hint or "Student"),
             "header_student_name": page_data.get("header_student_name") or page_data.get("student_name", ""),
             "subject": page_data.get("subject", "math"),
             "detected_topics": detected_topics,
             "overall_score": overall_score_str,
+            "marks_obtained": marks_obtained,
+            "total_marks": total_marks,
+            "percentage": percentage,
+            "question_scores": question_scores,
             "api_key_needed": (page_data.get("overall_score") == "API Key Needed"),
             "summary": summary,
             "voice_script": page_data.get("voice_script", ""),
             "voice_script_hi": page_data.get("voice_script_hi", ""),
             "voice_script_mr": page_data.get("voice_script_mr", ""),
             "telemetry": page_data.get("telemetry", {
-                "model_used": "gemini-2.0-flash (Spatial Vision)",
+                "model_used": "gemini-flash-latest (Spatial Vision)",
                 "prompt_tokens": 582 * len(pages),
                 "candidate_tokens": 448 * len(pages),
                 "total_tokens": 1030 * len(pages),
@@ -690,9 +896,10 @@ async def grade_worksheet(
             "total_pages": len(pages),
             "image_url": pages[0]["image_url"] if pages else "",
             "annotations": all_annotations,
-            "has_question_paper": bool(saved_qp_path or question_paper_text),
-            "question_paper_filename": qp_filename or ("Marking Scheme" if question_paper_text else None),
-            "question_paper_url": f"/uploads/{os.path.basename(saved_qp_path)}" if saved_qp_path else None
+            "has_question_paper": bool(saved_qp_path or saved_ak_path or question_paper_text),
+            "question_paper_filename": qp_filename or ak_filename or ("Marking Scheme" if question_paper_text else None),
+            "question_paper_url": f"/uploads/{os.path.basename(saved_qp_path)}" if saved_qp_path else None,
+            "answer_key_filename": ak_filename,
         }
         if is_parent_portal and user and user.get("uid") and not result.get("api_key_needed"):
             new_count = _increment_parent_month_usage(user["uid"])
@@ -714,6 +921,10 @@ async def grade_worksheet(
             )
         return result
 
+    except grader.PDFPasswordError as pwd_err:
+        clean_name = qp_filename or ak_filename or (uploaded_files[0].filename if uploaded_files else "Uploaded PDF")
+        msg = re.sub(r"'[^']+\.pdf'", f"'{clean_name}'", str(pwd_err), count=1)
+        raise HTTPException(status_code=422, detail=msg)
     except Exception as e:
         err_str = str(e)
         print(f"Server grading error: {err_str}", flush=True)
