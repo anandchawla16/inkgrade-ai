@@ -495,6 +495,31 @@
     render();
   }
 
+  function mergeAssessmentStudents(rosterList, assessments, classId) {
+    var base = cleanStudentList(rosterList || []);
+    var seen = {};
+    base.forEach(function (s) { seen[String(s.name || '').trim().toLowerCase()] = true; });
+    var nextRoll = base.reduce(function (mx, s) {
+      var n = parseInt(s.roll, 10);
+      return (!isNaN(n) && n > mx) ? n : mx;
+    }, base.length);
+    var added = 0;
+    (assessments || []).forEach(function (a) {
+      if (!a || (classId && a.classId !== classId)) return;
+      (a.resultsRows || []).forEach(function (r) {
+        var nm = Array.isArray(r) ? r[0] : (r && r.student);
+        var clean = String(nm || '').trim();
+        var key = clean.toLowerCase();
+        if (!clean || /^(student|student exam|unknown)$/i.test(clean) || seen[key]) return;
+        seen[key] = true;
+        nextRoll++;
+        base.push({ roll: String(nextRoll).padStart(2, '0'), name: clean, email: '' });
+        added++;
+      });
+    });
+    return { list: base, addedCount: added };
+  }
+
   /* ---------------- Classes (Cloud Firestore) ---------------- */
   async function initClasses() {
     var user = await requireFirebaseSession();
@@ -530,8 +555,12 @@
       });
       await Promise.all(mem.classes.map(async function (c) {
         var stu = await fb.loadStudents(c.id);
-        mem.studentsByClass[c.id] = cleanStudentList(stu || []);
-        counts[c.id] = mem.studentsByClass[c.id].length;
+        var merged = mergeAssessmentStudents(stu || [], assessments, c.id);
+        mem.studentsByClass[c.id] = merged.list;
+        counts[c.id] = merged.list.length;
+        if (merged.addedCount > 0) {
+          fb.saveStudents(c.id, merged.list).catch(function () {});
+        }
       }));
       render(mem.classes, counts, testCounts);
     }
@@ -580,8 +609,13 @@
     $('#className').textContent = cls.name + ' ' + cls.subject;
     var pending = [];
 
-    var currentRoster = cleanStudentList(await fb.loadStudents(id) || []);
+    var stuRes = await Promise.all([fb.loadStudents(id), fb.loadAssessments()]);
+    var mergedInit = mergeAssessmentStudents(stuRes[0] || [], stuRes[1] || [], id);
+    var currentRoster = mergedInit.list;
     mem.studentsByClass[id] = currentRoster;
+    if (mergedInit.addedCount > 0) {
+      fb.saveStudents(id, currentRoster).catch(function () {});
+    }
 
     function showNotice(msg) {
       var el = $('#rosterNotice');
@@ -1254,6 +1288,12 @@
         submissionIdsByStudent: submissionIdsByStudent,
         unnamedSheets: unnamedList
       };
+      if (uploadedFiles.length > 0 && realRows.length > 0) {
+        var syncedStu = mergeAssessmentStudents(stuList, [{ classId: classId, resultsRows: realRows }], classId);
+        if (syncedStu.addedCount > 0) {
+          await fb.saveStudents(classId, syncedStu.list);
+        }
+      }
       var savedId = await fb.saveAssessment(payload);
       var targetCls = classList.filter(function (c) { return c.id === classId; })[0];
       if (targetCls) {
