@@ -91,13 +91,16 @@ async def serve_uploaded_file(filename: str):
     if not os.path.isfile(target):
         bucket = firebase_auth.get_storage_bucket()
         if bucket:
-            try:
-                blob = bucket.blob(f"uploads/{safe_rel.replace(os.sep, '/')}")
-                if blob.exists():
-                    os.makedirs(os.path.dirname(target), exist_ok=True)
-                    blob.download_to_filename(target)
-            except Exception as exc:
-                print(f"Notice: GCS fetch failed for {safe_rel}: {exc}", flush=True)
+            rel_posix = safe_rel.replace(os.sep, "/")
+            for candidate_key in (f"uploads/{rel_posix}", rel_posix):
+                try:
+                    blob = bucket.blob(candidate_key)
+                    if blob.exists():
+                        os.makedirs(os.path.dirname(target), exist_ok=True)
+                        blob.download_to_filename(target)
+                        break
+                except Exception as exc:
+                    print(f"Notice: GCS fetch failed for {candidate_key}: {exc}", flush=True)
 
     if not os.path.isfile(target):
         raise HTTPException(status_code=404, detail="Uploaded sheet image not found.")
@@ -390,10 +393,22 @@ def get_app_config():
     model = os.environ.get("GEMINI_MODEL", "gemini-flash-latest")
     if model in {"gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite"}:
         model = "gemini-flash-latest"
+    gcs_info = {"bucket": (os.environ.get("FIREBASE_STORAGE_BUCKET") or "").strip(), "reachable": False, "sample_count": 0, "error": None}
+    try:
+        bucket = firebase_auth.get_storage_bucket()
+        if bucket:
+            gcs_info["bucket"] = bucket.name
+            blobs = list(bucket.list_blobs(max_results=3))
+            gcs_info["reachable"] = True
+            gcs_info["sample_count"] = len(blobs)
+            gcs_info["sample_names"] = [b.name for b in blobs]
+    except Exception as exc:
+        gcs_info["error"] = f"{type(exc).__name__}: {str(exc)[:180]}"
     return {
         "has_server_key": has_key,
         "model": model,
         "firebase": firebase_auth.get_admin_status(),
+        "gcs": gcs_info,
     }
 
 
