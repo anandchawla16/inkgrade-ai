@@ -847,8 +847,23 @@ function renderFinalTotalBanner(data) {
       const tip = q.topic ? ` title="${escapeHtml(q.topic)}"` : "";
       return `<span class="ftb-chip${isLow ? " low" : ""}"${tip}>Q${q.question_number}: ${formatViewerMark(got)}/${formatViewerMark(max)}</span>`;
     }).join("");
+    const missingQs = qScores.filter(q => q.present === false).map(q => `Q${q.question_number}`);
+    let noteEl = document.getElementById("ftb-missing-note");
+    if (missingQs.length) {
+      if (!noteEl) {
+        noteEl = document.createElement("div");
+        noteEl.id = "ftb-missing-note";
+        noteEl.style.cssText = "margin-top:6px;font-size:11px;color:#64748b;";
+        banner.appendChild(noteEl);
+      }
+      noteEl.textContent = `Sections not present in uploaded PDF (excluded from attempted total): ${missingQs.join(", ")}`;
+    } else if (noteEl) {
+      noteEl.textContent = "";
+    }
   } else {
     chipsEl.innerHTML = "";
+    const noteEl = document.getElementById("ftb-missing-note");
+    if (noteEl) noteEl.textContent = "";
   }
 }
 

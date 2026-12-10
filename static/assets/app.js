@@ -1492,6 +1492,22 @@
       }, 0);
       $('#avg').textContent = rows.length ? (sum / rows.length).toFixed(1) : '0.0';
 
+      var legendEl = $('#registerLegend');
+      if (legendEl) {
+        if (hasMissingCols && rows.length) {
+          var alwaysMissing = [];
+          for (var qi = 0; qi < qCount; qi++) {
+            if (rows.every(function (r) { return isMissingCell(r[qi + 1]); })) {
+              alwaysMissing.push('Q' + (qi + 1));
+            }
+          }
+          var missingTxt = alwaysMissing.length ? (' (' + alwaysMissing.join(', ') + ')') : '';
+          legendEl.innerHTML = '<strong>—</strong> = pages not present in uploaded PDFs' + esc(missingTxt) + ' and excluded from attempted total · click any mark or <strong>—</strong> cell to edit manually';
+        } else {
+          legendEl.textContent = '✗ = wrong · ✓ = right · click a mark to change it';
+        }
+      }
+
       // Compute weakest question/topic dynamically by percentage of attempted QP max marks
       if ($('#weakestTopic')) {
         if (rows.length) {

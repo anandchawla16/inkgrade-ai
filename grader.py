@@ -595,7 +595,7 @@ def _auto_orient_scanned_page(pil_image: Image.Image) -> Image.Image:
         col_means = [sum(px[y * w + x] for y in range(h)) / h for x in range(w)]
         row_diff = sum(abs(row_means[i] - row_means[i - 1]) for i in range(1, h))
         col_diff = sum(abs(col_means[i] - col_means[i - 1]) for i in range(1, w))
-        if row_diff > 0 and (col_diff / row_diff) > 1.15:
+        if row_diff > 0 and (col_diff / row_diff) > 1.08:
             return pil_image.rotate(-90, expand=True)
     except Exception:
         pass
@@ -986,6 +986,29 @@ def parse_question_paper(
     return parsed
 
 
+def _reconcile_pre_q2_annotations(
+    annotations: List[Dict[str, Any]],
+    rubric_specs: Optional[List[Dict[str, Any]]] = None,
+) -> List[Dict[str, Any]]:
+    """Fixes handwritten Devanagari '१' (1) misread as '9' when it precedes Q2 and Q1 has no items."""
+    q1_anns = [a for a in annotations if int(a.get("question_number") or 0) == 1]
+    q2_pages = [int(a.get("page_number") or 999) for a in annotations if int(a.get("question_number") or 0) == 2]
+    q9_anns = [a for a in annotations if int(a.get("question_number") or 0) == 9]
+    if not q1_anns and q2_pages and q9_anns:
+        min_q2_pg = min(q2_pages)
+        if all(int(a.get("page_number") or 999) < min_q2_pg for a in q9_anns):
+            q1_topic = None
+            for spec in rubric_specs or []:
+                if int(spec.get("question_number") or 0) == 1:
+                    q1_topic = spec.get("topic")
+                    break
+            for a in q9_anns:
+                a["question_number"] = 1
+                if q1_topic:
+                    a["topic"] = q1_topic
+    return annotations
+
+
 def _fmt_mark(val: float) -> str:
     """Formats a mark number cleanly (e.g. 80.0 -> '80', 58.5 -> '58.5')."""
     rounded = round(float(val or 0), 2)
@@ -1313,18 +1336,18 @@ def analyze_worksheet_pages(
 
             CRITICAL INDEPENDENT GRADING RULE (IGNORE ANY EXISTING TEACHER ANNOTATIONS):
             - These scanned pages may ALREADY contain a prior evaluator's red/pink/colored pen marks: ticks, crosses, underlined mistakes, margin mark numbers (e.g. "0", "1/2", "2", "6 1/2", "8"), top-box total tables, or handwritten teacher remarks in the margins.
-            - COMPLETELY IGNORE ALL pre-existing red/pink teacher markings, cover-sheet marks tables, margin scores, and margin teacher comments!
+            - COMPLETELY IGNORE ALL pre-existing red/pink teacher marks, ticks, crosses, cover-sheet marks tables, margin scores, and margin teacher comments! (You may ONLY read the question number inside the printed top "Ques. No" box when identifying which question is answered.)
             - Do NOT copy or rely on prior marks or teacher remarks when deciding 'marks_awarded', 'status', or 'teacher_note'. Grade strictly and independently from the student's OWN handwriting (blue/black ink or pencil) evaluated against the Question Paper and Answer Scheme.
 
             Carefully examine every handwritten page shown below:
             1. HEADER, SUBJECT & TOPIC AUTO-DETECTION:
                - Extract any handwritten student name/roll number into 'header_student_name' and 'student_name'.
                - Identify 'subject' (e.g. "English", "Hindi", "Mathematics", "Science") and populate 'detected_topics'.
-               - Tag every annotation with a concise, specific 'topic' and the exact main 'question_number' from the Question Paper.
+               - Tag every annotation with a concise, specific 'topic' and the exact main 'question_number' from the Question Paper. Cross-check BOTH the printed top "Ques. No" box AND handwritten margin numerals (including Devanagari digits: १=1, २=2, ३=3, ४=4, ५=5, ६=6, ७=7, ८=8, ९=9, १०=10, ११=11, १२=12, १३=13, १४=14, १५=15, १६=16, १७=17), and verify the answer topic matches that exact QP question (e.g., never misread handwritten "१" / Q1 passage as Q9).
             2. STRICT QUESTION PAPER MARKING:
                - Strictly follow the scoring marks specified on the Question Paper / Rubric for EVERY question and sub-question!
                - Populate numeric 'marks_awarded' (supporting halves/decimals like 0.5, 3.5, 6.5) and numeric 'max_marks' on EVERY annotation so the sum of 'max_marks' matches the Question Paper (e.g., if Q1 is 10 marks made of ten 1-mark items, each item has max_marks=1; if Q4 is a 5-mark writing question, max_marks=5).
-               - For Hindi and regional-language papers: evaluate answers fairly on comprehension accuracy, key textbook/extract points, and CBSE step-marking criteria—do not over-penalize minor matra or handwriting variations when meaning is clearly expressed.
+               - For Hindi and regional-language papers: grade strictly against the Answer Key / Marking Scheme value points, deducting 0.5–1 mark on descriptive or writing answers when repeated matra/spelling inaccuracies (मात्रा/वर्तनी) or missing key rubric points occur, while awarding proportional step marks for valid points covered.
                - If a student skips OR sub-parts cleanly or only answers attempted items, never invent extra max_marks; reflect partial marks faithfully based solely on the student's work and put "earned/max marks" in 'teacher_note'.
             3. OCR & EVALUATION:
                - Transcribe ONLY the student's actual handwritten response in 'extracted_text' (concise transcript/summary up to ~40 words for long essays; omit margin teacher remarks).
@@ -1400,6 +1423,8 @@ def analyze_worksheet_pages(
                         ann["teacher_note"] = "100% Correct! Answer is 19."
                         ann["spoken_explanation"] = "Problem is 100% correct! The answer is 19. (-6) times (-4) is positive 24, and 24 minus 5 equals 19."
                 all_annotations.append(ann)
+
+        _reconcile_pre_q2_annotations(all_annotations, rubric_specs=rubric_specs if rubric_specs else None)
 
         all_annotations.sort(key=lambda a: (int(a.get("page_number") or 1), int(a.get("question_number") or 0)))
 
