@@ -730,6 +730,8 @@ async def grade_worksheet(
 
             for upload in uploaded_files:
                 file_ext = os.path.splitext(upload.filename or "sheet")[1].lower() or ".png"
+                if file_ext not in {".pdf", ".png", ".jpg", ".jpeg", ".webp", ".bmp"}:
+                    raise HTTPException(status_code=422, detail=f"Unsupported sheet file type '{upload.filename}'. Upload PDF or image files (JPG, PNG, WebP).")
                 saved_filename = f"{uuid.uuid4()}{file_ext}"
                 saved_path = os.path.join(UPLOADS_DIR, saved_filename)
                 with open(saved_path, "wb") as buffer:
@@ -847,21 +849,30 @@ async def grade_worksheet(
                 overall_score_str = page_data.get("overall_score") or "Reviewed"
                 marks_obtained = page_data.get("marks_obtained", 0)
                 total_marks = page_data.get("total_marks", 0)
+                attempted_total = page_data.get("attempted_total", total_marks)
                 percentage = page_data.get("percentage", 0)
+                attempted_percentage = page_data.get("attempted_percentage", percentage)
+                missing_questions = page_data.get("missing_questions") or []
                 question_scores = page_data.get("question_scores") or []
             else:
                 mt = grader._compute_mark_totals(all_annotations, rubric_specs=rubric_specs if rubric_specs else None)
                 overall_score_str = mt["overall_score"]
                 marks_obtained = mt["marks_obtained"]
                 total_marks = mt["total_marks"]
+                attempted_total = mt["attempted_total"]
                 percentage = mt["percentage"]
+                attempted_percentage = mt["attempted_percentage"]
+                missing_questions = mt["missing_questions"]
                 question_scores = mt["question_scores"]
         else:
             score_pct = int(round((total_correct / max(total_questions, 1)) * 100))
             overall_score_str = f"{total_correct} / {total_questions} ({score_pct}%)"
             marks_obtained = total_correct
             total_marks = total_questions
+            attempted_total = total_questions
             percentage = score_pct
+            attempted_percentage = score_pct
+            missing_questions = []
             question_scores = []
 
         summary = (
@@ -891,7 +902,10 @@ async def grade_worksheet(
             "overall_score": overall_score_str,
             "marks_obtained": marks_obtained,
             "total_marks": total_marks,
+            "attempted_total": attempted_total if 'attempted_total' in locals() else total_marks,
             "percentage": percentage,
+            "attempted_percentage": attempted_percentage if 'attempted_percentage' in locals() else percentage,
+            "missing_questions": missing_questions if 'missing_questions' in locals() else [],
             "question_scores": question_scores,
             "api_key_needed": (page_data.get("overall_score") == "API Key Needed"),
             "summary": summary,

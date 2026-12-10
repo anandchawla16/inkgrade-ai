@@ -11,10 +11,13 @@
     var n = Math.round((Number(v) || 0) * 100) / 100;
     return Math.abs(n - Math.round(n)) < 1e-6 ? String(Math.round(n)) : String(n).replace(/(\.\d*?[1-9])0+$/, '$1');
   }
+  function isMissingCell(val) {
+    return val === '-' || val === '—' || val === '__absent__';
+  }
   function cellEarned(val, qMax) {
     var maxM = Number(qMax) > 0 ? Number(qMax) : 1;
     if (val === 'v') return maxM;
-    if (val === 'x' || val === '?' || val === '' || val == null) return 0;
+    if (val === 'x' || val === '?' || val === '' || val == null || isMissingCell(val)) return 0;
     var num = parseFloat(val);
     return isNaN(num) ? 0 : Math.max(0, Math.min(maxM, num));
   }
@@ -1212,7 +1215,10 @@
             var qsEntry = qScores.filter(function (s) { return Number(s.question_number) === qNum; })[0];
             var byNum = entry.anns.filter(function (a) { return Number(a.question_number) === qNum; });
 
-            if (qsEntry && qsEntry.marks_awarded != null) {
+            if (qsEntry && qsEntry.present === false) {
+              if (qs[qi] && !String(qs[qi].topic || '').trim() && qsEntry.topic) qs[qi].topic = String(qsEntry.topic).trim();
+              marks.push('-');
+            } else if (qsEntry && qsEntry.marks_awarded != null) {
               var earnedM = Math.max(0, Math.min(qMax, Number(qsEntry.marks_awarded) || 0));
               if (qs[qi] && !String(qs[qi].topic || '').trim() && qsEntry.topic) qs[qi].topic = String(qsEntry.topic).trim();
               marks.push(useWeightedMarks ? Math.round(earnedM * 100) / 100 : (earnedM * 2 >= qMax ? 'v' : 'x'));
@@ -1423,6 +1429,23 @@
     }
 
     function render() {
+      var hasMissingCols = rows.some(function (r) {
+        return r.slice(1, qCount + 1).some(function (m) { return isMissingCell(m); });
+      });
+      var displayAvgDenom = totalMaxMarks;
+      if (hasMissingCols && rows.length) {
+        var rowDenoms = rows.map(function (r) {
+          var d = 0;
+          for (var qi = 0; qi < qCount; qi++) {
+            if (!isMissingCell(r[qi + 1])) d += getQMax(qi);
+          }
+          return d;
+        }).filter(function (d) { return d > 0; });
+        if (rowDenoms.length) {
+          displayAvgDenom = Math.round((rowDenoms.reduce(function (a, b) { return a + b; }, 0) / rowDenoms.length) * 100) / 100;
+        }
+      }
+
       var headEl = $('#registerHead');
       if (headEl) {
         var qCols = [];
@@ -1430,29 +1453,36 @@
           var qM = getQMax(qi);
           qCols.push('<th>Q' + (qi + 1) + (hasMultiMarks ? '<span class="tiny muted" style="display:block;font-weight:400">/' + fmtMark(qM) + '</span>' : '') + '</th>');
         }
-        headEl.innerHTML = '<tr><th>Student</th>' + qCols.join('') + '<th class="total">/' + fmtMark(totalMaxMarks) + '</th><th><span class="sr-only">Open sheet</span></th></tr>';
+        headEl.innerHTML = '<tr><th>Student</th>' + qCols.join('') + '<th class="total">/' + fmtMark(displayAvgDenom) + '</th><th><span class="sr-only">Open sheet</span></th></tr>';
       }
-      if ($('#avgTotal')) $('#avgTotal').textContent = '/' + fmtMark(totalMaxMarks);
+      if ($('#avgTotal')) $('#avgTotal').textContent = '/' + fmtMark(displayAvgDenom);
 
       var subMap = activeAssessment.submissionIdsByStudent || {};
       $('#register').innerHTML = rows.map(function (r, ri) {
         var marks = r.slice(1, qCount + 1);
         while (marks.length < qCount) marks.push(hasMultiMarks ? 0 : 'v');
         var totalEarned = 0;
+        var rowAttemptedMax = 0;
         var cellsHtml = marks.map(function (m, qi) {
           var qM = getQMax(qi);
+          if (isMissingCell(m)) {
+            return '<td><button type="button" data-r="' + ri + '" data-q="' + (qi + 1) + '" class="tiny muted" title="Section not present in scanned PDF — click to enter marks" style="border:0;background:none;font:inherit;cursor:pointer;min-width:36px;min-height:40px">—</button></td>';
+          }
           var earned = cellEarned(m, qM);
           totalEarned += earned;
+          rowAttemptedMax += qM;
           var isNumericMode = hasMultiMarks || (typeof m === 'number' && m !== 0 && m !== 1);
           var cellLabel = isNumericMode ? fmtMark(earned) : (m === 'v' ? '✓' : (m === '?' ? '?' : '✗'));
           var isLow = m === '?' || (earned * 2 < qM);
           return '<td class="' + (isLow ? 'x' : '') + '"><button type="button" data-r="' + ri + '" data-q="' + (qi + 1) + '" aria-label="' + esc(r[0]) + ' Q' + (qi + 1) + ': ' + fmtMark(earned) + ' out of ' + fmtMark(qM) + '. Click to edit." style="border:0;background:none;font:inherit;color:inherit;cursor:pointer;min-width:36px;min-height:40px">' + cellLabel + '</button></td>';
         }).join('');
-        var rowPct = totalMaxMarks > 0 ? Math.round((totalEarned / totalMaxMarks) * 100) : 0;
+        var effectiveRowMax = rowAttemptedMax > 0 ? rowAttemptedMax : totalMaxMarks;
+        var rowPct = effectiveRowMax > 0 ? Math.round((totalEarned / effectiveRowMax) * 100) : 0;
+        var denomSuffix = (rowAttemptedMax > 0 && rowAttemptedMax < totalMaxMarks) ? ('/' + fmtMark(rowAttemptedMax)) : '';
         var sampleKey = ri === 0 ? 'user_math_photo.jpg' : ri === 2 ? 'roll37_class9' : ri === 1 ? 'math_grade7_algebra.png' : 'english_grade5_grammar.png';
         var subId = subMap[r[0]];
         var sheetHref = subId ? ('viewer.html?submission=' + encodeURIComponent(subId) + '&single=1') : ('viewer.html?sample=' + sampleKey + '&single=1');
-        return '<tr><td><a href="' + sheetHref + '" style="color:inherit;text-decoration:underline;text-underline-offset:3px" title="Open Spatial Canvas with Red Pen Annotations">' + esc(r[0]) + '</a></td>' + cellsHtml + '<td class="total">' + fmtMark(totalEarned) + (hasMultiMarks ? ' <span class="tiny muted">(' + rowPct + '%)</span>' : '') + '</td><td class="link"><a href="' + sheetHref + '" title="Open Spatial Canvas with Red Pen Annotations">sheet ✍️</a></td></tr>';
+        return '<tr><td><a href="' + sheetHref + '" style="color:inherit;text-decoration:underline;text-underline-offset:3px" title="Open Spatial Canvas with Red Pen Annotations">' + esc(r[0]) + '</a></td>' + cellsHtml + '<td class="total">' + fmtMark(totalEarned) + denomSuffix + ((hasMultiMarks || denomSuffix) ? ' <span class="tiny muted">(' + rowPct + '%)</span>' : '') + '</td><td class="link"><a href="' + sheetHref + '" title="Open Spatial Canvas with Red Pen Annotations">sheet ✍️</a></td></tr>';
       }).join('');
 
       var sum = rows.reduce(function (t, r) {
@@ -1462,18 +1492,29 @@
       }, 0);
       $('#avg').textContent = rows.length ? (sum / rows.length).toFixed(1) : '0.0';
 
-      // Compute weakest question/topic dynamically by percentage of QP max marks
+      // Compute weakest question/topic dynamically by percentage of attempted QP max marks
       if ($('#weakestTopic')) {
         if (rows.length) {
-          var worstIdx = 0, worstPct = Infinity;
+          var worstIdx = -1, worstPct = Infinity;
           for (var qi = 0; qi < qCount; qi++) {
             var qM = getQMax(qi);
-            var qEarnedSum = rows.reduce(function (acc, r) { return acc + cellEarned(r[qi + 1], qM); }, 0);
-            var pctRatio = (rows.length * qM) > 0 ? (qEarnedSum / (rows.length * qM)) : 0;
+            var qEarnedSum = 0, qMaxSum = 0;
+            rows.forEach(function (r) {
+              if (!isMissingCell(r[qi + 1])) {
+                qEarnedSum += cellEarned(r[qi + 1], qM);
+                qMaxSum += qM;
+              }
+            });
+            if (qMaxSum <= 0) continue;
+            var pctRatio = qEarnedSum / qMaxSum;
             if (pctRatio < worstPct) { worstPct = pctRatio; worstIdx = qi; }
           }
-          var qMeta = activeAssessment.questions && activeAssessment.questions[worstIdx];
-          $('#weakestTopic').textContent = 'Weakest: Q' + (worstIdx + 1) + (qMeta && qMeta.topic ? (' · ' + qMeta.topic) : '') + ' (' + Math.round(worstPct * 100) + '%)';
+          if (worstIdx >= 0) {
+            var qMeta = activeAssessment.questions && activeAssessment.questions[worstIdx];
+            $('#weakestTopic').textContent = 'Weakest: Q' + (worstIdx + 1) + (qMeta && qMeta.topic ? (' · ' + qMeta.topic) : '') + ' (' + Math.round(worstPct * 100) + '%)';
+          } else {
+            $('#weakestTopic').textContent = 'Weakest: —';
+          }
         } else {
           $('#weakestTopic').textContent = 'Weakest: —';
         }
@@ -1619,6 +1660,7 @@
           if (!studentStats[sName]) studentStats[sName] = {};
           var marks = r.slice(1);
           marks.forEach(function (m, qi) {
+            if (isMissingCell(m)) return;
             var qM = (qs[qi] && Number(qs[qi].marks) > 0) ? Number(qs[qi].marks) : 1;
             var earned = cellEarned(m, qM);
             var topic = (qs[qi] && qs[qi].topic) || ('Question ' + (qi + 1));

@@ -838,6 +838,11 @@ function renderFinalTotalBanner(data) {
     chipsEl.innerHTML = qScores.map(q => {
       const got = Number(q.marks_awarded || 0);
       const max = Number(q.max_marks || 0);
+      const isMissing = q.present === false;
+      if (isMissing) {
+        const tip = escapeHtml((q.topic ? q.topic + ' — ' : '') + 'Section not found in scanned pages');
+        return `<span class="ftb-chip" style="opacity:0.55;border-style:dashed" title="${tip}">Q${q.question_number}: —/${formatViewerMark(max)}</span>`;
+      }
       const isLow = max > 0 && (got / max) < 0.5;
       const tip = q.topic ? ` title="${escapeHtml(q.topic)}"` : "";
       return `<span class="ftb-chip${isLow ? " low" : ""}"${tip}>Q${q.question_number}: ${formatViewerMark(got)}/${formatViewerMark(max)}</span>`;

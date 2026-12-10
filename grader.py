@@ -566,12 +566,9 @@ def _get_model_candidates() -> List[Tuple[str, str]]:
     deprecated = {"gemini-1.5-flash", "gemini-1.5-pro", "gemini-2.0-flash", "gemini-2.5-flash-lite"}
     model_candidates = [
         ("gemini-flash-latest", "v1beta"),
-        ("gemini-3.5-flash", "v1beta"),
-        ("gemini-3.5-flash", "v1"),
-        ("gemini-flash-lite-latest", "v1beta"),
-        ("gemini-3.5-flash-lite", "v1beta"),
         ("gemini-2.5-flash", "v1beta"),
-        ("gemini-2.5-flash", "v1"),
+        ("gemini-flash-lite-latest", "v1beta"),
+        ("gemini-3.5-flash", "v1beta"),
     ]
     active_candidates: List[Tuple[str, str]] = []
     env_m = os.environ.get("GEMINI_MODEL")
@@ -579,11 +576,43 @@ def _get_model_candidates() -> List[Tuple[str, str]]:
         if env_m in deprecated:
             env_m = "gemini-flash-latest"
         active_candidates.append((env_m, "v1beta"))
-        active_candidates.append((env_m, "v1"))
     for cand in model_candidates:
         if cand not in active_candidates and cand[0] not in deprecated:
             active_candidates.append(cand)
     return active_candidates[:4]
+
+
+def _auto_orient_scanned_page(pil_image: Image.Image) -> Image.Image:
+    """
+    Detects sideways 90-deg CCW ruled exam scans (where vertical column variation exceeds
+    horizontal ruling variation by >1.15x) and rotates 90 deg CW to make text upright.
+    """
+    try:
+        thumb = pil_image.convert("L").resize((240, 320))
+        px = list(thumb.get_flattened_data()) if hasattr(thumb, "get_flattened_data") else list(thumb.getdata())
+        w, h = thumb.size
+        row_means = [sum(px[y * w:(y + 1) * w]) / w for y in range(h)]
+        col_means = [sum(px[y * w + x] for y in range(h)) / h for x in range(w)]
+        row_diff = sum(abs(row_means[i] - row_means[i - 1]) for i in range(1, h))
+        col_diff = sum(abs(col_means[i] - col_means[i - 1]) for i in range(1, w))
+        if row_diff > 0 and (col_diff / row_diff) > 1.15:
+            return pil_image.rotate(-90, expand=True)
+    except Exception:
+        pass
+    return pil_image
+
+
+def _is_garbled_devanagari(text: str) -> bool:
+    """Detects broken legacy-font PDF ToUnicode CMAP Devanagari extractions (e.g. 'ठिम्िठिठखत')."""
+    if not text:
+        return False
+    dev = [c for c in text if "\u0900" <= c <= "\u097F"]
+    if len(dev) < 80:
+        return False
+    tha_count = sum(1 for c in dev if c == "ठ")
+    if (tha_count / len(dev)) > 0.012 or text.count("ठि") >= 2 or text.count("्ठ") >= 2:
+        return True
+    return False
 
 
 def _open_pil_optimized(image_path: str, max_dim: int = 1280, save_back: bool = False) -> Image.Image:
@@ -632,6 +661,7 @@ def render_pdf_to_images(
     max_dim: int = 1280,
     max_pages: int = 35,
     pdf_password: Optional[str] = None,
+    auto_orient: bool = True,
 ) -> List[str]:
     """
     Renders PDF pages to compressed JPEG images in out_dir using pypdfium2.
@@ -667,6 +697,8 @@ def render_pdf_to_images(
                 pil_img = bitmap.to_pil().convert("RGB")
             finally:
                 page.close()
+            if auto_orient:
+                pil_img = _auto_orient_scanned_page(pil_img)
             if max(pil_img.size) > max_dim:
                 ratio = max_dim / max(pil_img.size)
                 pil_img = pil_img.resize(
@@ -759,31 +791,32 @@ def _prepare_reference_material(
         return [], False
     ext = os.path.splitext(doc_path)[1].lower()
     if ext in (".docx", ".txt", ".md"):
-        txt = extract_document_text(doc_path, pdf_password=pdf_password)
+        txt = extract_document_text(doc_path, pdf_password=pdf_password, max_chars=18000)
         if txt.strip():
             return [f"### {label} ({os.path.basename(doc_path)}):\n{txt.strip()}"], True
         return [], False
 
     if ext == ".pdf":
-        # Check decryption + try extracting embedded text first (fast & handles multi-page text QPs)
-        txt = extract_document_text(doc_path, pdf_password=pdf_password)
-        if len(txt.strip()) >= 120:
+        # Check decryption + try extracting embedded text first (skip if legacy Devanagari font is garbled)
+        txt = extract_document_text(doc_path, pdf_password=pdf_password, max_chars=18000)
+        if len(txt.strip()) >= 120 and not _is_garbled_devanagari(txt):
             return [f"### {label} ({os.path.basename(doc_path)}):\n{txt.strip()}"], True
-        # Scanned/graphical PDF: render up to max_ref_pages JPEGs
+        # Scanned or garbled-font PDF: render up to max_ref_pages JPEGs for Gemini Vision
         out_dir = temp_dir or os.path.dirname(doc_path)
         cache_prefix = f"ref_{hashlib.md5(doc_path.encode('utf-8')).hexdigest()[:10]}"
         rendered = render_pdf_to_images(
             doc_path,
             out_dir=out_dir,
             prefix=cache_prefix,
-            max_dim=1150,
-            max_pages=max_ref_pages,
+            max_dim=850,
+            max_pages=min(max_ref_pages, 5),
             pdf_password=pdf_password,
+            auto_orient=False,
         )
         parts: List[Any] = [f"### {label} (SCANNED PDF PAGES):"]
         for idx, p in enumerate(rendered, start=1):
             parts.append(f"[{label} Page {idx}]")
-            parts.append(_open_pil_optimized(p, max_dim=1150))
+            parts.append(_open_pil_optimized(p, max_dim=850))
         return parts, True
 
     if ext in (".png", ".jpg", ".jpeg", ".webp"):
@@ -1031,6 +1064,7 @@ def _compute_mark_totals(
                 "topic": q_topic,
                 "marks_awarded": round(earned, 2),
                 "max_marks": round(q_max, 2),
+                "present": bool(q_anns),
             })
     else:
         grouped: Dict[int, List[dict]] = {}
@@ -1054,17 +1088,30 @@ def _compute_mark_totals(
                 "topic": str(q_anns[0].get("topic") or "").strip(),
                 "marks_awarded": round(q_earned, 2),
                 "max_marks": round(q_max, 2),
+                "present": True,
             })
 
     marks_obtained = round(sum(item["marks_awarded"] for item in question_scores), 2)
     total_marks = round(sum(item["max_marks"] for item in question_scores), 2)
+    attempted_total = round(sum(item["max_marks"] for item in question_scores if item.get("present")), 2)
+    missing_questions = [item["question_number"] for item in question_scores if not item.get("present")]
     pct = int(round((marks_obtained / total_marks) * 100)) if total_marks > 0 else 0
+    att_pct = int(round((marks_obtained / attempted_total) * 100)) if attempted_total > 0 else pct
+
+    if missing_questions and attempted_total > 0 and (total_marks - attempted_total) >= 10:
+        overall_str = f"{_fmt_mark(marks_obtained)} / {_fmt_mark(attempted_total)} ({att_pct}% · QP {_fmt_mark(total_marks)})"
+    else:
+        overall_str = f"{_fmt_mark(marks_obtained)} / {_fmt_mark(total_marks)} ({pct}%)" if total_marks > 0 else "Reviewed"
+
     return {
         "marks_obtained": marks_obtained,
         "total_marks": total_marks,
-        "percentage": pct,
+        "attempted_total": attempted_total or total_marks,
+        "percentage": att_pct if (missing_questions and attempted_total > 0 and (total_marks - attempted_total) >= 10) else pct,
+        "attempted_percentage": att_pct,
+        "missing_questions": missing_questions,
         "question_scores": question_scores,
-        "overall_score": f"{_fmt_mark(marks_obtained)} / {_fmt_mark(total_marks)} ({pct}%)" if total_marks > 0 else "Reviewed",
+        "overall_score": overall_str,
     }
 
 
@@ -1077,7 +1124,7 @@ def analyze_worksheet_pages(
     student_name_hint: Optional[str] = None,
     pdf_password: Optional[str] = None,
     temp_dir: Optional[str] = None,
-    chunk_size: int = 8,
+    chunk_size: int = 5,
     source_filename: Optional[str] = None,
 ) -> dict:
     """
@@ -1277,6 +1324,7 @@ def analyze_worksheet_pages(
             2. STRICT QUESTION PAPER MARKING:
                - Strictly follow the scoring marks specified on the Question Paper / Rubric for EVERY question and sub-question!
                - Populate numeric 'marks_awarded' (supporting halves/decimals like 0.5, 3.5, 6.5) and numeric 'max_marks' on EVERY annotation so the sum of 'max_marks' matches the Question Paper (e.g., if Q1 is 10 marks made of ten 1-mark items, each item has max_marks=1; if Q4 is a 5-mark writing question, max_marks=5).
+               - For Hindi and regional-language papers: evaluate answers fairly on comprehension accuracy, key textbook/extract points, and CBSE step-marking criteria—do not over-penalize minor matra or handwriting variations when meaning is clearly expressed.
                - If a student skips OR sub-parts cleanly or only answers attempted items, never invent extra max_marks; reflect partial marks faithfully based solely on the student's work and put "earned/max marks" in 'teacher_note'.
             3. OCR & EVALUATION:
                - Transcribe ONLY the student's actual handwritten response in 'extracted_text' (concise transcript/summary up to ~40 words for long essays; omit margin teacher remarks).
@@ -1297,7 +1345,7 @@ def analyze_worksheet_pages(
                 contents.append(pil_img)
             contents.append(prompt)
 
-            timeout_val = 75.0 if len(chunk_paths) > 1 else 30.0
+            timeout_val = 55.0 if (is_multipage or has_question_paper) else 35.0
             parsed_chunk, tel = _call_gemini_structured(effective_api_key, contents, schema, timeout_sec=timeout_val)
             return chunk_idx, start_pg, end_pg, parsed_chunk, tel
 
@@ -1380,7 +1428,10 @@ def analyze_worksheet_pages(
             "overall_score": final_score,
             "marks_obtained": mark_totals["marks_obtained"],
             "total_marks": mark_totals["total_marks"],
+            "attempted_total": mark_totals["attempted_total"],
             "percentage": mark_totals["percentage"],
+            "attempted_percentage": mark_totals["attempted_percentage"],
+            "missing_questions": mark_totals["missing_questions"],
             "question_scores": mark_totals["question_scores"],
             "summary": final_summary,
             "voice_script": final_voice,
