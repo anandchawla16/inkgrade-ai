@@ -1428,10 +1428,28 @@
       await fb.saveAssessment(activeAssessment);
     }
 
+    var showEmptyCols = false;
+
     function render() {
       var hasMissingCols = rows.some(function (r) {
         return r.slice(1, qCount + 1).some(function (m) { return isMissingCell(m); });
       });
+      var alwaysMissing = {};
+      var emptyColLabels = [];
+      for (var qi = 0; qi < qCount; qi++) {
+        if (rows.length && rows.every(function (r) { return isMissingCell(r[qi + 1]); })) {
+          alwaysMissing[qi] = true;
+          emptyColLabels.push('Q' + (qi + 1));
+        }
+      }
+      var visibleCols = [];
+      for (var qi = 0; qi < qCount; qi++) {
+        if (showEmptyCols || !alwaysMissing[qi]) visibleCols.push(qi);
+      }
+      if (!visibleCols.length) {
+        for (var qi = 0; qi < qCount; qi++) visibleCols.push(qi);
+      }
+
       var displayAvgDenom = totalMaxMarks;
       if (hasMissingCols && rows.length) {
         var rowDenoms = rows.map(function (r) {
@@ -1448,11 +1466,10 @@
 
       var headEl = $('#registerHead');
       if (headEl) {
-        var qCols = [];
-        for (var qi = 0; qi < qCount; qi++) {
+        var qCols = visibleCols.map(function (qi) {
           var qM = getQMax(qi);
-          qCols.push('<th>Q' + (qi + 1) + (hasMultiMarks ? '<span class="tiny muted" style="display:block;font-weight:400">/' + fmtMark(qM) + '</span>' : '') + '</th>');
-        }
+          return '<th>Q' + (qi + 1) + (hasMultiMarks ? '<span class="tiny muted" style="display:block;font-weight:400">/' + fmtMark(qM) + '</span>' : '') + '</th>';
+        });
         headEl.innerHTML = '<tr><th>Student</th>' + qCols.join('') + '<th class="total">/' + fmtMark(displayAvgDenom) + '</th><th><span class="sr-only">Open sheet</span></th></tr>';
       }
       if ($('#avgTotal')) $('#avgTotal').textContent = '/' + fmtMark(displayAvgDenom);
@@ -1463,14 +1480,21 @@
         while (marks.length < qCount) marks.push(hasMultiMarks ? 0 : 'v');
         var totalEarned = 0;
         var rowAttemptedMax = 0;
-        var cellsHtml = marks.map(function (m, qi) {
+        for (var qi = 0; qi < qCount; qi++) {
+          var mAll = marks[qi];
+          var qMAll = getQMax(qi);
+          if (!isMissingCell(mAll)) {
+            totalEarned += cellEarned(mAll, qMAll);
+            rowAttemptedMax += qMAll;
+          }
+        }
+        var cellsHtml = visibleCols.map(function (qi) {
+          var m = marks[qi];
           var qM = getQMax(qi);
           if (isMissingCell(m)) {
             return '<td><button type="button" data-r="' + ri + '" data-q="' + (qi + 1) + '" class="tiny muted" title="Section not present in scanned PDF — click to enter marks" style="border:0;background:none;font:inherit;cursor:pointer;min-width:36px;min-height:40px">—</button></td>';
           }
           var earned = cellEarned(m, qM);
-          totalEarned += earned;
-          rowAttemptedMax += qM;
           var isNumericMode = hasMultiMarks || (typeof m === 'number' && m !== 0 && m !== 1);
           var cellLabel = isNumericMode ? fmtMark(earned) : (m === 'v' ? '✓' : (m === '?' ? '?' : '✗'));
           var isLow = m === '?' || (earned * 2 < qM);
@@ -1494,15 +1518,12 @@
 
       var legendEl = $('#registerLegend');
       if (legendEl) {
-        if (hasMissingCols && rows.length) {
-          var alwaysMissing = [];
-          for (var qi = 0; qi < qCount; qi++) {
-            if (rows.every(function (r) { return isMissingCell(r[qi + 1]); })) {
-              alwaysMissing.push('Q' + (qi + 1));
-            }
-          }
-          var missingTxt = alwaysMissing.length ? (' (' + alwaysMissing.join(', ') + ')') : '';
-          legendEl.innerHTML = '<strong>—</strong> = pages not present in uploaded PDFs' + esc(missingTxt) + ' and excluded from attempted total · click any mark or <strong>—</strong> cell to edit manually';
+        if (emptyColLabels.length) {
+          var visWord = showEmptyCols ? ('Showing all ' + qCount + ' Qs') : ('Showing ' + visibleCols.length + ' scanned Qs');
+          var actTxt = showEmptyCols ? 'Hide empty Qs' : ('Show ' + emptyColLabels.length + ' unscanned');
+          legendEl.innerHTML = visWord + ' · Unscanned in uploaded PDFs (' + esc(emptyColLabels.join(', ')) + ') excluded from total · <button type="button" id="toggleEmptyCols" class="btn" style="padding:2px 10px;font-size:11px;min-height:24px;margin-left:4px">' + actTxt + '</button>';
+        } else if (hasMissingCols && rows.length) {
+          legendEl.innerHTML = '<strong>—</strong> = section not scanned inside that student\'s PDF (excluded from attempted total) · click any mark or <strong>—</strong> cell to edit manually';
         } else {
           legendEl.textContent = '✗ = wrong · ✓ = right · click a mark to change it';
         }
@@ -1553,6 +1574,14 @@
       }).join('');
     }
 
+    if ($('#registerLegend')) {
+      $('#registerLegend').addEventListener('click', function (e) {
+        if (e.target.closest('#toggleEmptyCols')) {
+          showEmptyCols = !showEmptyCols;
+          render();
+        }
+      });
+    }
     $('#register').addEventListener('click', async function (e) {
       var b = e.target.closest('button[data-r]'); if (!b) return;
       var r = rows[+b.dataset.r], q = +b.dataset.q;

@@ -820,6 +820,8 @@ function formatViewerMark(val) {
   return Number.isInteger(n) ? String(n) : String(n).replace(/(\.\d*?[1-9])0+$/, "$1");
 }
 
+let showMissingViewerChips = false;
+
 function renderFinalTotalBanner(data) {
   const banner = document.getElementById("final-total-banner");
   const scoreEl = document.getElementById("ftb-score");
@@ -835,7 +837,9 @@ function renderFinalTotalBanner(data) {
   scoreEl.textContent = (data && data.overall_score) ? data.overall_score : "—";
 
   if (qScores.length) {
-    chipsEl.innerHTML = qScores.map(q => {
+    const visibleQScores = showMissingViewerChips ? qScores : qScores.filter(q => q.present !== false);
+    const chipSource = visibleQScores.length ? visibleQScores : qScores;
+    chipsEl.innerHTML = chipSource.map(q => {
       const got = Number(q.marks_awarded || 0);
       const max = Number(q.max_marks || 0);
       const isMissing = q.present === false;
@@ -856,7 +860,14 @@ function renderFinalTotalBanner(data) {
         noteEl.style.cssText = "margin-top:6px;font-size:11px;color:#64748b;";
         banner.appendChild(noteEl);
       }
-      noteEl.textContent = `Sections not present in uploaded PDF (excluded from attempted total): ${missingQs.join(", ")}`;
+      noteEl.innerHTML = `Omitted from PDF (${missingQs.length} unscanned, excluded from total): ${escapeHtml(missingQs.join(", "))} <button type="button" id="ftb-toggle-missing" style="border:0;background:none;color:#1d4ed8;text-decoration:underline;font:inherit;cursor:pointer;padding:0 4px">${showMissingViewerChips ? "Hide" : "Show"}</button>`;
+      const btn = document.getElementById("ftb-toggle-missing");
+      if (btn) {
+        btn.onclick = () => {
+          showMissingViewerChips = !showMissingViewerChips;
+          renderFinalTotalBanner(data);
+        };
+      }
     } else if (noteEl) {
       noteEl.textContent = "";
     }

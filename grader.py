@@ -733,9 +733,11 @@ def extract_document_text(path: str, pdf_password: Optional[str] = None, max_cha
             txt = (para.text or "").strip()
             if txt:
                 lines.append(txt)
+        seen_long_cells = set()
         for tbl in doc.tables:
             for row in tbl.rows:
                 seen_tcs = set()
+                seen_row_texts = set()
                 row_vals: List[str] = []
                 for cell in row.cells:
                     tc_id = id(cell._tc)
@@ -743,8 +745,14 @@ def extract_document_text(path: str, pdf_password: Optional[str] = None, max_cha
                         continue
                     seen_tcs.add(tc_id)
                     c_txt = re.sub(r"\s+", " ", (cell.text or "").strip())
-                    if c_txt:
-                        row_vals.append(c_txt)
+                    if not c_txt or c_txt in seen_row_texts:
+                        continue
+                    seen_row_texts.add(c_txt)
+                    if len(c_txt) > 60 and c_txt in seen_long_cells:
+                        continue
+                    if len(c_txt) > 60:
+                        seen_long_cells.add(c_txt)
+                    row_vals.append(c_txt)
                 if row_vals:
                     lines.append(" | ".join(row_vals))
         return "\n".join(lines)[:max_chars]
@@ -1075,8 +1083,14 @@ def _compute_mark_totals(
                     ok_cnt = sum(1 for a in q_anns if str(a.get("status", "")).lower() == "correct")
                     earned = round((ok_cnt / len(q_anns)) * q_max, 2)
                 elif raw_max > q_max * 1.15:
-                    # Student answered both OR-choices or Gemini split into extra weights: scale conservatively & clamp
-                    earned = min(q_max, round(raw_earned * (q_max / raw_max), 2))
+                    # On optional multi-item blocks ("any 10 of 12"), avoid shrinking earned marks when student did not exceed q_max
+                    is_subpart_choice = len(q_anns) > 1 and all(
+                        float(a.get("max_marks") or 1.0) <= q_max * 0.6 for a in q_anns
+                    )
+                    if is_subpart_choice:
+                        earned = min(q_max, round(raw_earned, 2))
+                    else:
+                        earned = min(q_max, round(raw_earned * (q_max / raw_max), 2))
                 else:
                     earned = min(q_max, round(raw_earned, 2))
                 if not q_topic:
@@ -1348,6 +1362,7 @@ def analyze_worksheet_pages(
                - Strictly follow the scoring marks specified on the Question Paper / Rubric for EVERY question and sub-question!
                - Populate numeric 'marks_awarded' (supporting halves/decimals like 0.5, 3.5, 6.5) and numeric 'max_marks' on EVERY annotation so the sum of 'max_marks' matches the Question Paper (e.g., if Q1 is 10 marks made of ten 1-mark items, each item has max_marks=1; if Q4 is a 5-mark writing question, max_marks=5).
                - For Hindi and regional-language papers: grade strictly against the Answer Key / Marking Scheme value points, deducting 0.5–1 mark on descriptive or writing answers when repeated matra/spelling inaccuracies (मात्रा/वर्तनी) or missing key rubric points occur, while awarding proportional step marks for valid points covered.
+               - Enforce required writing formats strictly (e.g., if a question requires Dialogue, Diary Entry, or Formal/Informal Letter format and the student writes plain prose without that format, mark 0 or apply a heavy format penalty per CBSE rules).
                - If a student skips OR sub-parts cleanly or only answers attempted items, never invent extra max_marks; reflect partial marks faithfully based solely on the student's work and put "earned/max marks" in 'teacher_note'.
             3. OCR & EVALUATION:
                - Transcribe ONLY the student's actual handwritten response in 'extracted_text' (concise transcript/summary up to ~40 words for long essays; omit margin teacher remarks).
